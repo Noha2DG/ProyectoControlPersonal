@@ -315,6 +315,16 @@ function Equipos({ puedeConfigurar, puedeComandos }) {
   const [error, setError] = useState("");
   const [registrar, setRegistrar] = useState(false);
   const [token, setToken] = useState(null);
+  // Las desactivadas se ocultan por omisión (usuario, 28 nov 2026): son las tablets de la app anterior
+  // (TAB-*), creadas el 26 nov solo para que las pesadas migradas tengan equipo. No se borran porque
+  // esas pesadas y sesiones las referencian.
+  const [verDesactivadas, setVerDesactivadas] = useState(() => {
+    try { return localStorage.getItem("basculas_ver_desactivadas") === "1"; } catch { return false; }
+  });
+  const alternarDesactivadas = (v) => {
+    setVerDesactivadas(v);
+    try { localStorage.setItem("basculas_ver_desactivadas", v ? "1" : "0"); } catch { /* sin almacenamiento */ }
+  };
 
   const cargar = useCallback(async () => {
     try { setDatos(await api("/api/balanzas")); setError(""); } catch (e) { setError(e.message); }
@@ -330,12 +340,14 @@ function Equipos({ puedeConfigurar, puedeComandos }) {
     api("/api/bodegas").then(r => setBodegas(r.filter(b => b.Activo))).catch(() => {});
   }, []);
 
-  const lista = datos.balanzas;
-  const activas = lista.filter(b => b.Activa);
+  const todas = datos.balanzas;
+  const activas = todas.filter(b => b.Activa);
+  const desactivadas = todas.length - activas.length;
+  const lista = verDesactivadas ? todas : activas;
   const leyendo = activas.filter(b => b.EnLinea && b.EstadoPuerto === "LEYENDO").length;
   const sinDatos = activas.filter(b => b.EnLinea && b.EstadoPuerto !== "LEYENDO").length;
   const fuera = activas.filter(b => !b.EnLinea).length;
-  const elegida = lista.find(b => b.Codigo === sel);
+  const elegida = todas.find(b => b.Codigo === sel);
 
   return (
     <div className="space-y-4">
@@ -343,7 +355,7 @@ function Equipos({ puedeConfigurar, puedeComandos }) {
         <div className="bg-white rounded-xl border p-4"><p className="text-xs text-slate-500">En línea y leyendo</p><p className="text-3xl font-bold text-emerald-600">{leyendo}</p></div>
         <div className="bg-white rounded-xl border p-4"><p className="text-xs text-slate-500">En línea, báscula sin datos</p><p className="text-3xl font-bold text-amber-500">{sinDatos}</p></div>
         <div className="bg-white rounded-xl border p-4"><p className="text-xs text-slate-500">Fuera de línea (&gt; {Math.round(datos.segEnLinea / 60)} min sin aviso)</p><p className="text-3xl font-bold text-red-600">{fuera}</p></div>
-        <div className="bg-white rounded-xl border p-4"><p className="text-xs text-slate-500">Registradas</p><p className="text-3xl font-bold text-slate-800">{lista.length}</p></div>
+        <div className="bg-white rounded-xl border p-4"><p className="text-xs text-slate-500">Registradas</p><p className="text-3xl font-bold text-slate-800">{activas.length}</p>{desactivadas > 0 && <p className="text-xs text-slate-400">+ {desactivadas} desactivada{desactivadas === 1 ? "" : "s"}</p>}</div>
       </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
@@ -353,12 +365,18 @@ function Equipos({ puedeConfigurar, puedeComandos }) {
           <div className="px-4 py-3 border-b flex items-center gap-3 flex-wrap">
             <h2 className="font-semibold">Equipos</h2>
             <span className="text-xs text-slate-500">el cabezal avisa cada 30 s · esta lista se actualiza sola</span>
+            {desactivadas > 0 && (
+              <label className="flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer" title="Equipos dados de baja, como las tablets de la app anterior">
+                <input type="checkbox" checked={verDesactivadas} onChange={e => alternarDesactivadas(e.target.checked)} />
+                Mostrar desactivadas ({desactivadas})
+              </label>
+            )}
             {puedeConfigurar && (
               <button onClick={() => setRegistrar(true)} className="ml-auto px-3 py-1.5 text-sm rounded-lg bg-blue-700 text-white">+ Registrar báscula</button>
             )}
           </div>
           {lista.length === 0 ? (
-            <p className="p-6 text-sm text-slate-500">Todavía no hay básculas registradas.</p>
+            <p className="p-6 text-sm text-slate-500">{todas.length === 0 ? "Todavía no hay básculas registradas." : "No hay básculas activas."}</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm table-fixed min-w-[880px]">
