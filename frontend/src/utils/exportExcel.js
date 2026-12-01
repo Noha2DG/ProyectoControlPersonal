@@ -543,16 +543,23 @@ export function exportarPesadasBascula(filas, desde, hasta) {
 
 // Empanizado → Producción por persona (20 nov 2026): base del pago de Empanizado, aparte de Pelado.
 // Hoja 1 un renglón por persona; hoja 2 el detalle por día, lote, producto y destino.
-export function exportarProduccionEmpanizado(porPersona, filas, desde, hasta, titulo = "Empanizado") {
+export function exportarProduccionEmpanizado(porPersona, filas, desde, hasta, titulo = "Empanizado", productos = []) {
   const fecha = (iso) => {
     const [a, m, d] = String(iso ?? "").slice(0, 10).split("-").map(Number);
     return a ? new Date(a, m - 1, d) : null;
   };
   const destino = (d) => ({ EXPORTACION: "Exportación", LOCAL: "Venta local" }[d] ?? d ?? "");
-  const resumen = porPersona.map(p => ({
-    "Mesa / banda": p.MesaNombre ?? "sin posición", "Posición": p.Posicion ?? "", "Código": p.Codigo, "Nombre": p.Nombre,
-    "Bandejas": p.Bandejas, "Libras": +Number(p.Lb).toFixed(2), "Lb/hora": p.LbHora == null ? "" : +Number(p.LbHora).toFixed(2),
-  }));
+  // Libras y Lb/hora de cada producto (coco, plano…) junto al total (1 dic 2026).
+  const resumen = porPersona.map(p => {
+    const fila = { "Mesa / banda": p.MesaNombre ?? "sin posición", "Posición": p.Posicion ?? "", "Código": p.Codigo, "Nombre": p.Nombre, "Bandejas": p.Bandejas };
+    for (const pr of productos) {
+      fila[`Libras ${pr}`] = +Number(p.LbPor?.[pr] ?? 0).toFixed(2);
+      fila[`Lb/hora ${pr}`] = p.LbHoraPor?.[pr] == null ? "" : +Number(p.LbHoraPor[pr]).toFixed(2);
+    }
+    fila["Libras"] = +Number(p.Lb).toFixed(2);
+    fila["Lb/hora"] = p.LbHora == null ? "" : +Number(p.LbHora).toFixed(2);
+    return fila;
+  });
   const detalle = filas.map(f => ({
     "Fecha": fecha(f.Fecha), "Mesa / banda": f.MesaNombre ?? "sin posición", "Posición": f.Posicion ?? "",
     "Código": f.Codigo, "Nombre": f.Nombre, "Lote": f.Lote, "Talla": f.DescripcionTalla ?? f.Talla,

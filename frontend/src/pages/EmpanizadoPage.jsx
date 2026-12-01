@@ -541,6 +541,8 @@ function Produccion() {
   const [buscar, setBuscar] = useState("");
   const [orden, setOrden] = useState("banda"); // "banda" | "ranking"
   const [verRanking, setVerRanking] = useState(false);
+  // "Ver por producto": despliega el ritmo (Lb/hora) de cada producto en tarjetas, gráfica y tabla.
+  const [porProducto, setPorProducto] = useState(false);
   // Exportación y venta local por separado (usuario, 27 nov 2026): son trabajos y pagos distintos. Todo
   // el reporte (tarjetas, gráfica, tabla, Excel y Ranking PDF) es del destino elegido.
   const [destino, setDestino] = useState("EXPORTACION");
@@ -553,6 +555,9 @@ function Produccion() {
   const deDestino = (d) => (d === "LOCAL" ? "LOCAL" : "EXPORTACION") === destino;
   const filas = useMemo(() => (datos?.filas ?? []).filter(f => deDestino(f.Destino)), [datos, destino]); // eslint-disable-line react-hooks/exhaustive-deps
   const bandejasDestino = useMemo(() => (datos?.tiempos?.bandejas ?? []).filter(b => deDestino(b[3])), [datos, destino]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Productos pesados en este destino y periodo, en orden fijo (Coco, Plano, P&D…).
+  const productos = useMemo(() => ordenarProductos(new Set(filas.map(f => productoDe(f.ClaseSalida)))), [filas]);
+  const variosProductos = productos.length > 1;
   const cuenta = useMemo(() => {
     const c = { EXPORTACION: 0, LOCAL: 0 };
     for (const f of datos?.filas ?? []) c[f.Destino === "LOCAL" ? "LOCAL" : "EXPORTACION"] += f.Bandejas;
@@ -562,8 +567,11 @@ function Produccion() {
   const porPersona = useMemo(() => {
     const m = new Map();
     for (const f of filas) {
-      const x = m.get(f.Codigo) ?? { Codigo: f.Codigo, Nombre: f.Nombre, MesaCodigo: f.MesaCodigo, MesaNombre: f.MesaNombre, Posicion: f.Posicion, Bandejas: 0, Kg: 0, BajoPeso: 0, SobrePeso: 0, Dias: new Set(), filas: [] };
+      const x = m.get(f.Codigo) ?? { Codigo: f.Codigo, Nombre: f.Nombre, MesaCodigo: f.MesaCodigo, MesaNombre: f.MesaNombre, Posicion: f.Posicion, Bandejas: 0, Kg: 0, BajoPeso: 0, SobrePeso: 0, Dias: new Set(), filas: [], LbPor: {}, BandejasPor: {} };
       x.Bandejas += f.Bandejas; x.Kg += f.Kg; x.BajoPeso += f.BajoPeso ?? 0; x.SobrePeso += f.SobrePeso ?? 0; x.Dias.add(f.Fecha); x.filas.push(f);
+      const prod = productoDe(f.ClaseSalida);
+      x.LbPor[prod] = (x.LbPor[prod] ?? 0) + f.Kg * LB_POR_KG;
+      x.BandejasPor[prod] = (x.BandejasPor[prod] ?? 0) + f.Bandejas;
       if (f.MesaCodigo) { x.MesaCodigo = f.MesaCodigo; x.MesaNombre = f.MesaNombre; x.Posicion = f.Posicion; } // la más reciente
       m.set(f.Codigo, x);
     }
@@ -571,6 +579,8 @@ function Produccion() {
     // hasta cada bandeja, sin pausas en áreas sin paga; libra válida ÷ horas (usuario, 26 nov 2026).
     const t = datos?.tiempos;
     const tasa = new Map();
+    const tasaPor = new Map(); // código → { producto: Lb/hora }
+    const ponderadaPor = {};
     let ponderada = null;
     if (t) {
       const entradasDe = new Map();
@@ -585,13 +595,24 @@ function Produccion() {
       const filasLb = calcularLbHora(pesadas, () => ({ key: "EMPANIZADO", campos: {} }), pausas);
       for (const f of filasLb) tasa.set(f.IdEmpleado, f.LbPorHora);
       ponderada = totalLbHora(filasLb).PromedioLbHora;
+      // Por producto: la MISMA secuencia de bandejas de cada persona, con el producto como grupo. Cada
+      // bandeja se lleva el tiempo desde la anterior (de cualquier producto), así que un producto no le
+      // roba horas al otro; el total de arriba no cambia. Al cambiar de producto, el primer bloque solo
+      // cuenta si dura el mínimo de destajo (como al cambiar de producto en Pelado).
+      const pesadasProd = bandejasDestino.map(([c, h, g, , k]) => ({ IdEmpleado: c, Nombre: c, FechaHora: h, Kilos: g / 1000, EntradaArea: entrada(c, h), Prod: productoDe(k) }));
+      const filasLbP = calcularLbHora(pesadasProd, p => ({ key: p.Prod, campos: { Prod: p.Prod } }), pausas);
+      for (const f of filasLbP) (tasaPor.get(f.IdEmpleado) ?? tasaPor.set(f.IdEmpleado, {}).get(f.IdEmpleado))[f.Prod] = f.LbPorHora;
+      for (const prod of new Set(filasLbP.map(f => f.Prod))) ponderadaPor[prod] = totalLbHora(filasLbP.filter(f => f.Prod === prod)).PromedioLbHora;
     }
-    const lista = [...m.values()].map(x => ({ ...x, Dias: x.Dias.size, Lb: x.Kg * LB_POR_KG, LbHora: tasa.get(x.Codigo) ?? null }))
+    const lista = [...m.values()].map(x => ({ ...x, Dias: x.Dias.size, Lb: x.Kg * LB_POR_KG, LbHora: tasa.get(x.Codigo) ?? null, LbHoraPor: tasaPor.get(x.Codigo) ?? {} }))
       .sort((a, b) => (a.MesaCodigo == null) - (b.MesaCodigo == null) || String(a.MesaNombre ?? "").localeCompare(String(b.MesaNombre ?? ""), "es", { numeric: true }) || (a.Posicion ?? 0) - (b.Posicion ?? 0));
     lista.ponderada = ponderada;
+    lista.ponderadaPor = ponderadaPor;
     return lista;
   }, [datos, filas, bandejasDestino]);
   const tot = porPersona.reduce((s, p) => ({ b: s.b + p.Bandejas, lb: s.lb + p.Lb }), { b: 0, lb: 0 });
+  const lbPorProducto = Object.fromEntries(productos.map(pr => [pr, porPersona.reduce((s, p) => s + (p.LbPor[pr] ?? 0), 0)]));
+  const verProductos = porProducto && variosProductos;
   // Buscador (usuario, 26 nov 2026): filtra SOLO la tabla; tarjetas, ponderada, gráfica y Excel siguen
   // siendo del día completo. Un número solo = esa posición exacta; el nombre de una banda = esa banda;
   // lo demás, cada palabra en nombre o código (sin importar mayúsculas ni tildes).
@@ -614,7 +635,7 @@ function Produccion() {
       return palabras.every(w => texto.includes(w));
     });
   }, [porPersona, ranking, esRanking, buscar]);
-  const cols = esRanking ? 7 : 6;
+  const cols = (esRanking ? 7 : 6) + productos.length;
 
   return (
     <div>
@@ -639,7 +660,7 @@ function Produccion() {
         <span className="text-gray-600">al</span>
         <input type="date" value={hasta} onChange={e => setHasta(e.target.value)} className="border border-gray-300 rounded-lg px-2 py-1.5" />
         <button onClick={cargar} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200">Actualizar</button>
-        <button disabled={!filas.length} onClick={() => exportarProduccionEmpanizado(porPersona, filas, desde, hasta, titulo)}
+        <button disabled={!filas.length} onClick={() => exportarProduccionEmpanizado(porPersona, filas, desde, hasta, titulo, productos)}
           className="ml-auto px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-40">Excel</button>
       </div>
       <Aviso>{error}</Aviso>
@@ -650,13 +671,21 @@ function Produccion() {
         <Dato t="Personas" v={porPersona.length.toLocaleString("es-GT")} />
         <Dato t="Bandejas" v={tot.b.toLocaleString("es-GT")} />
         <Dato t="Libras" v={kg(tot.lb)} u="lb" />
+        {variosProductos && productos.map(pr => <Dato key={pr} t={`Libras ${pr}`} v={kg(lbPorProducto[pr])} u="lb" />)}
         <div className="rounded-lg px-3 py-1.5 shadow-sm text-white min-w-[8.5rem]" style={{ background: AMBAR }}
           title="Ritmo del día: total de libras válidas ÷ total de horas">
           <div className="text-[10px] uppercase tracking-wider text-amber-100 font-semibold">Lb/hora ponderada</div>
           <div className="text-xl font-extrabold tabular-nums leading-tight">{porPersona.ponderada == null ? "—" : kg(porPersona.ponderada)}</div>
         </div>
+        {verProductos && productos.map((pr, i) => (
+          <div key={pr} className="rounded-lg px-3 py-1.5 shadow-sm min-w-[8.5rem] bg-white border-l-4" style={{ borderColor: colorProducto(pr, i) }}
+            title={`Ritmo de ${pr}: libras válidas de ${pr} ÷ sus horas`}>
+            <div className="text-[10px] uppercase tracking-wider font-semibold" style={{ color: colorProducto(pr, i) }}>Lb/hora {pr}</div>
+            <div className="text-xl font-extrabold tabular-nums leading-tight text-stone-800">{porPersona.ponderadaPor?.[pr] == null ? "—" : kg(porPersona.ponderadaPor[pr])}</div>
+          </div>
+        ))}
       </div>
-      {datos?.tiempos && <RitmoDelDia bandejas={bandejasDestino} ponderada={porPersona.ponderada}
+      {datos?.tiempos && <RitmoDelDia bandejas={bandejasDestino} ponderada={porPersona.ponderada} productos={verProductos ? productos : null}
         anterior={datos.anterior ? { fecha: datos.anterior.fecha, horas: datos.anterior.horas.filter(r => deDestino(r[0])) } : null} />}
       {porPersona.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 mb-2">
@@ -674,6 +703,13 @@ function Produccion() {
           </div>
           {buscar.trim() && <span className="text-xs text-stone-500">Mostrando {visibles.length} de {porPersona.length}</span>}
           <div className="ml-auto flex items-center gap-2">
+            {variosProductos && (
+              <button onClick={() => setPorProducto(v => !v)} aria-pressed={porProducto}
+                title="Despliega el ritmo (Lb/hora) de cada producto en las tarjetas, la gráfica y la tabla"
+                className={`px-3 py-1.5 rounded-lg border text-sm font-semibold transition ${porProducto ? "bg-stone-800 border-stone-800 text-white" : "border-stone-300 bg-white text-stone-700 hover:bg-stone-100"}`}>
+                {porProducto ? "▾" : "▸"} Ver por producto
+              </button>
+            )}
             <div className="inline-flex rounded-lg border border-stone-300 bg-white p-0.5 text-sm" role="group" aria-label="Ordenar la tabla">
               {[["banda", "Por banda"], ["ranking", "Ranking"]].map(([v, t]) => (
                 <button key={v} onClick={() => setOrden(v)} aria-pressed={orden === v}
@@ -692,14 +728,19 @@ function Produccion() {
               {esRanking && <th className="px-3 py-3 text-right w-12">#</th>}
               <th className="px-3 py-3 text-left">Mesa / banda</th><th className="px-3 py-3 text-left">Pos.</th><th className="px-3 py-3 text-left">Persona</th>
               <th className="px-3 py-3 text-right">Bandejas</th>
-              <th className="px-3 py-3 text-right">Libras</th>
+              {productos.map((pr, i) => (
+                <th key={pr} className="px-3 py-3 text-right bg-amber-100/60" title={verProductos ? `Libras de ${pr} y, debajo, su Lb/hora` : `Libras de ${pr}`}>
+                  <span className="inline-flex items-center gap-1.5">{verProductos && <span className="w-2 h-2 rounded-full" style={{ background: colorProducto(pr, i) }} />}{pr}</span>
+                </th>
+              ))}
+              <th className="px-3 py-3 text-right">{productos.length ? "Libras total" : "Libras"}</th>
               <th className="px-3 py-3 text-right" title="Libra válida ÷ horas: desde su entrada al área del día hasta cada bandeja, sin cafetería ni permisos (mismo cálculo que destajo). Rojo: menos de 4; verde: 4 o más.">Lb/hora</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {visibles.map((p, i) => (
               <FilaPersona key={p.Codigo} p={p} abierta={abierta === p.Codigo} onClick={() => setAbierta(a => (a === p.Codigo ? null : p.Codigo))}
-                puesto={esRanking ? p.Puesto : null} cols={cols}
+                puesto={esRanking ? p.Puesto : null} cols={cols} productos={productos} verProductos={verProductos}
                 nuevaMesa={!esRanking && i > 0 && (p.MesaNombre ?? "") !== (visibles[i - 1].MesaNombre ?? "")} />
             ))}
             {datos && porPersona.length === 0 && <tr><td colSpan={cols} className="px-4 py-10 text-center text-gray-400">Sin bandejas pesadas en esas fechas</td></tr>}
@@ -711,7 +752,7 @@ function Produccion() {
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-gray-500">Solo bandejas guardadas y no anuladas, pesadas en modo Empanizado. Lb/hora: mismo cálculo que destajo (desde la entrada al área del día hasta cada bandeja, sin cafetería ni permisos); la ponderada es el total de libras válidas entre el total de horas. "—" = sin entrada al área ese día. Lb/hora en rojo: menos de 4; en verde: 4 o más. La posición es la que la persona tenía el día que pesó.</p>
+      <p className="mt-2 text-xs text-gray-500">Libras por producto: {productos.join(", ") || "—"} (Coco = E95/E96/E98, Plano = E90/E97, P&D = E83, Jalapeño = E94, Queso = E88). Con "Ver por producto", cada producto muestra debajo su Lb/hora con el mismo cálculo; en gris si la persona hizo menos de {MIN_BANDEJAS_LBH} bandejas de ese producto. Solo bandejas guardadas y no anuladas, pesadas en modo Empanizado. Lb/hora: mismo cálculo que destajo (desde la entrada al área del día hasta cada bandeja, sin cafetería ni permisos); la ponderada es el total de libras válidas entre el total de horas. "—" = sin entrada al área ese día. Lb/hora en rojo: menos de 4; en verde: 4 o más. La posición es la que la persona tenía el día que pesó.</p>
       {verRanking && (
         <RankingEmpanizadoModal lista={ranking} desde={desde} hasta={hasta} marca={titulo} onCerrar={() => setVerRanking(false)}
           totales={{ personas: porPersona.length, bandejas: tot.b, lb: tot.lb, ponderada: porPersona.ponderada }} />
@@ -721,6 +762,21 @@ function Produccion() {
 }
 
 const AMBAR = "#D97706"; // amber-600: el color de Empanizado; validado (contraste ≥ 3:1 sobre blanco)
+// Libras y ritmo por producto (usuario, 1 dic 2026): coco y plano por separado, y en venta local una
+// columna por cada producto pesado. Varias clases son el mismo producto (E95/E96/E98 coco, E90/E97
+// plano) y se suman en una columna. Una clase nueva sale con su código hasta que se agregue aquí.
+const PRODUCTO = { E95: "Coco", E96: "Coco", E98: "Coco", E90: "Plano", E97: "Plano", E83: "P&D", E94: "Jalapeño", E88: "Queso" };
+const ORDEN_PRODUCTO = ["Coco", "Plano", "P&D", "Jalapeño", "Queso"];
+const productoDe = clase => PRODUCTO[clase] ?? clase ?? "Sin producto";
+const ordenarProductos = lista => [...lista].sort((a, b) => {
+  const ia = ORDEN_PRODUCTO.indexOf(a), ib = ORDEN_PRODUCTO.indexOf(b);
+  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a).localeCompare(String(b), "es");
+});
+// Colores de las líneas por producto en la gráfica (el total sigue en ámbar).
+const COLOR_PRODUCTO = { Coco: "#0f766e", Plano: "#7c3aed", "P&D": "#2563eb", "Jalapeño": "#15803d", Queso: "#b45309" };
+const colorProducto = (nombre, i) => COLOR_PRODUCTO[nombre] ?? ["#be185d", "#0369a1", "#4d7c0f"][i % 3];
+// Menos de estas bandejas de un producto: su Lb/hora sale en gris (poco confiable, ver FilaPersona).
+const MIN_BANDEJAS_LBH = 5;
 // Títulos del reporte por destino (usuario, 27 nov 2026): la exportación es para Pescanova y se rotula
 // con su marca, "Red Lobster"; si mañana hay otro cliente de exportación, este es el lugar.
 const DESTINOS_REPORTE = {
@@ -750,7 +806,7 @@ function DifLibras({ hoy, antes }) {
 // pesaron en esa hora (en un rango de varios días, persona-día). Línea punteada = ritmo del día
 // (Lb/hora ponderada). Línea gris = el día anterior trabajado a la misma hora, para comparar el ritmo
 // (usuario, 27 nov 2026); llega ya sumada del servidor: [destino, hora, gramos, personas, bandejas].
-function RitmoDelDia({ bandejas, ponderada, anterior = null }) {
+function RitmoDelDia({ bandejas, ponderada, anterior = null, productos = null }) {
   const [hover, setHover] = useState(null);
   // El ancho del dibujo = el de la pantalla, en píxeles: así la letra no se encoge en pantallas chicas
   // (usuario, 26 nov 2026); solo se acorta la gráfica.
@@ -758,10 +814,14 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null }) {
   const [anchoPx, setAnchoPx] = useState(960);
   const horas = useMemo(() => {
     const m = new Map();
-    for (const [c, t, g] of bandejas) {
+    for (const [c, t, g, , k] of bandejas) {
       const h = Number(t.slice(11, 13));
-      const x = m.get(h) ?? { g: 0, b: 0, p: new Set() };
+      const x = m.get(h) ?? { g: 0, b: 0, p: new Set(), pr: {} };
       x.g += g; x.b += 1; x.p.add(`${t.slice(0, 10)}|${c}`);
+      // Por producto: libras de ese producto en la hora ÷ personas que pesaron ese producto en la hora.
+      const prod = productoDe(k);
+      const y = x.pr[prod] ?? (x.pr[prod] = { g: 0, p: new Set() });
+      y.g += g; y.p.add(`${t.slice(0, 10)}|${c}`);
       m.set(h, x);
     }
     if (!m.size) return [];
@@ -771,7 +831,9 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null }) {
     for (let h = Math.min(...hs); h <= Math.max(...hs); h++) {
       const x = m.get(h), a = ant.get(h);
       const lb = x ? (x.g / 1000) * LB_POR_KG : 0;
-      out.push({ h, lb, b: x?.b ?? 0, personas: x?.p.size ?? 0, lbp: x ? lb / x.p.size : null,
+      const prod = {};
+      for (const [nombre, y] of Object.entries(x?.pr ?? {})) prod[nombre] = { lbp: ((y.g / 1000) * LB_POR_KG) / y.p.size, personas: y.p.size, lb: (y.g / 1000) * LB_POR_KG };
+      out.push({ h, lb, b: x?.b ?? 0, personas: x?.p.size ?? 0, lbp: x ? lb / x.p.size : null, prod,
         ant: a ? { lb: a.lb, b: a.b, personas: a.p, lbp: a.lb / a.p } : null });
     }
     return out;
@@ -788,7 +850,7 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null }) {
   if (!horas.length) return <div ref={caja} />;
 
   const W = anchoPx, H = 180, L = 34, R = 14, T = 20, B = 24; // 180 px de alto fijo (usuario, 26 nov 2026: "más pequeña")
-  const vals = horas.flatMap(x => [x.lbp, x.ant?.lbp]).filter(v => v != null);
+  const vals = horas.flatMap(x => [x.lbp, x.ant?.lbp, ...(productos ?? []).map(pr => x.prod[pr]?.lbp)]).filter(v => v != null);
   const bruto = Math.max(...vals, ponderada ?? 0) * 1.15;
   const paso = [1, 2, 2.5, 5, 10, 20, 25, 50].find(s => bruto / s <= 3) ?? 100;
   const tope = Math.ceil(bruto / paso) * paso;
@@ -817,6 +879,16 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null }) {
     dAnt += `${abiertoAnt ? "L" : "M"}${X(i)},${Y(x.ant.lbp)} `; abiertoAnt = true;
   });
   const GRIS_ANT = "#a8a29e"; // stone-400: el día anterior es referencia, no compite con el de hoy
+  // Una línea por producto (solo con "Ver por producto"); se corta donde el producto no tuvo bandejas.
+  const lineasProducto = (productos ?? []).map((pr, i) => {
+    let dp = "", ab = false;
+    horas.forEach((x, k) => {
+      const v = x.prod[pr]?.lbp;
+      if (v == null) { ab = false; return; }
+      dp += `${ab ? "L" : "M"}${X(k)},${Y(v)} `; ab = true;
+    });
+    return { pr, d: dp, color: colorProducto(pr, i) };
+  });
   const etiqueta = h => `${h}:00`;
   const hv = hover != null ? horas[hover] : null;
 
@@ -826,11 +898,19 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null }) {
         <h3 className="font-bold text-stone-800">Ritmo del día</h3>
         <p className="text-xs text-stone-500">Libras por persona en cada hora: lo pesado en esa hora ÷ las personas que pesaron.</p>
         <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-stone-600">
-          {hayAnterior && (<>
+          {(hayAnterior || lineasProducto.length > 0) && (
             <span className="flex items-center gap-1.5">
               <svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke={AMBAR} strokeWidth="2" /><circle cx="11" cy="4" r="3" fill={AMBAR} /></svg>
-              este día
+              {lineasProducto.length ? "total" : "este día"}
             </span>
+          )}
+          {lineasProducto.map(l => (
+            <span key={l.pr} className="flex items-center gap-1.5">
+              <svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke={l.color} strokeWidth="2" /><circle cx="11" cy="4" r="3" fill={l.color} /></svg>
+              {l.pr}
+            </span>
+          ))}
+          {hayAnterior && (<>
             <span className="flex items-center gap-1.5">
               <svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke={GRIS_ANT} strokeWidth="2" /><circle cx="11" cy="4" r="3" fill={GRIS_ANT} /></svg>
               día anterior ({diaAnterior})
@@ -867,6 +947,14 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null }) {
           {horas.map((x, i) => x.ant != null && (
             <circle key={`a${x.h}`} cx={X(i)} cy={Y(x.ant.lbp)} r={hover === i ? 5 : 3} fill={GRIS_ANT} stroke="#fff" strokeWidth="1.5" />
           ))}
+          {lineasProducto.map(l => (
+            <g key={l.pr}>
+              <path d={l.d} fill="none" stroke={l.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+              {horas.map((x, i) => x.prod[l.pr]?.lbp != null && (
+                <circle key={x.h} cx={X(i)} cy={Y(x.prod[l.pr].lbp)} r={hover === i ? 5 : 3} fill={l.color} stroke="#fff" strokeWidth="1.5" />
+              ))}
+            </g>
+          ))}
           <path d={d} fill="none" stroke={AMBAR} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
           {horas.map((x, i) => x.lbp != null && (
             <circle key={x.h} cx={X(i)} cy={Y(x.lbp)} r={hover === i ? 6 : 4} fill={AMBAR} stroke="#fff" strokeWidth="2" />
@@ -891,6 +979,9 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null }) {
             {hv.lbp == null ? <div className="text-stone-300">{hayAnterior ? "Este día: sin bandejas" : "Sin bandejas"}</div> : (<>
               <div>{hayAnterior && "Este día: "}<span className="font-bold text-amber-300">{kg(hv.lbp)}</span> lb por persona</div>
               <div className="text-stone-300">{kg(hv.lb)} lb · {hv.b.toLocaleString("es-GT")} bandejas · {hv.personas} personas</div>
+              {lineasProducto.map(l => hv.prod[l.pr] && (
+                <div key={l.pr}><span className="font-bold" style={{ color: "#fff" }}>{l.pr}:</span> {kg(hv.prod[l.pr].lbp)} lb por persona <span className="text-stone-400">({hv.prod[l.pr].personas} personas)</span></div>
+              ))}
             </>)}
             {hayAnterior && (hv.ant ? (<>
               <div className="mt-1">Día anterior ({diaAnterior}): <span className="font-bold text-stone-200">{kg(hv.ant.lbp)}</span> lb por persona</div>
@@ -941,7 +1032,7 @@ const sinTildes = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").
 // YA REDONDEADO a 2 decimales: 3.998 se ve "4.00" y debe salir verde.
 const META_LBH = 4;
 
-function FilaPersona({ p, abierta, onClick, nuevaMesa, puesto = null, cols = 6 }) {
+function FilaPersona({ p, abierta, onClick, nuevaMesa, puesto = null, cols = 6, productos = [], verProductos = false }) {
   const color = p.LbHora == null ? "" : Math.round(p.LbHora * 100) / 100 < META_LBH ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700";
   return (
     <>
@@ -957,7 +1048,22 @@ function FilaPersona({ p, abierta, onClick, nuevaMesa, puesto = null, cols = 6 }
         <td className="px-3 py-2 font-mono font-bold text-stone-700">{p.Posicion ?? ""}</td>
         <td className="px-3 py-2">{titulo(p.Nombre)} <span className="text-xs text-gray-400 font-mono">{p.Codigo}</span></td>
         <td className="px-3 py-2 text-right tabular-nums">{p.Bandejas.toLocaleString("es-GT")}</td>
-        <td className="px-3 py-2 text-right tabular-nums">{kg(p.Lb)}</td>
+        {productos.map(pr => {
+          const lb = p.LbPor?.[pr], lbh = p.LbHoraPor?.[pr], pocas = (p.BandejasPor?.[pr] ?? 0) < MIN_BANDEJAS_LBH;
+          const c = lbh == null || pocas ? "text-stone-400" : Math.round(lbh * 100) / 100 < META_LBH ? "text-red-700" : "text-emerald-700";
+          return (
+            <td key={pr} className="px-3 py-2 text-right tabular-nums bg-amber-50/40">
+              {lb ? kg(lb) : <span className="text-gray-300">—</span>}
+              {verProductos && lb > 0 && (
+                <div className={`text-[11px] font-semibold leading-tight ${c}`}
+                  title={pocas ? `Solo ${p.BandejasPor?.[pr] ?? 0} bandejas de ${pr}: Lb/hora poco confiable` : `Lb/hora de ${pr}`}>
+                  {lbh == null ? "— lb/h" : `${kg(lbh)} lb/h`}
+                </div>
+              )}
+            </td>
+          );
+        })}
+        <td className="px-3 py-2 text-right tabular-nums font-semibold">{kg(p.Lb)}</td>
         <td className="px-3 py-2 text-right tabular-nums">
           {p.LbHora == null ? <span className="text-gray-400">—</span>
             : <span className={`inline-block min-w-[3.5rem] rounded-md px-2 py-0.5 font-bold ${color}`}>{kg(p.LbHora)}</span>}

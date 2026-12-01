@@ -501,7 +501,7 @@ export async function tiemposProduccion(client: any, desde: string, hasta: strin
                      WHERE Modo = 'EMPANIZADO' AND Anulada = 0 AND PersonaCodigo IS NOT NULL AND FechaProduccion BETWEEN ? AND ?`;
   const [bandejas, entradas, pausas]: any[][] = await Promise.all([
     client.$queryRawUnsafe(`
-      SELECT PersonaCodigo AS c, DATE_FORMAT(CreadoEn, ${F}) AS t, PesoNetoG AS g, Destino AS d FROM Pesada
+      SELECT PersonaCodigo AS c, DATE_FORMAT(CreadoEn, ${F}) AS t, PesoNetoG AS g, Destino AS d, ClaseSalida AS k FROM Pesada
        WHERE Modo = 'EMPANIZADO' AND Anulada = 0 AND PersonaCodigo IS NOT NULL AND FechaProduccion BETWEEN ? AND ?`, desde, hasta),
     // Desde las personas (unas decenas) hacia sus transferencias, por índice. Con `tr.Codigo IN (...)`
     // MariaDB recorría las ~119 mil transferencias y comparaba cada una contra la lista (27 nov 2026).
@@ -521,7 +521,8 @@ export async function tiemposProduccion(client: any, desde: string, hasta: strin
   ]);
   return {
     // 4.º elemento = destino (EXPORTACION / LOCAL): la pantalla separa Red Lobster de venta local (27 nov 2026).
-    bandejas: bandejas.map(b => [b.c, b.t, Number(b.g), b.d]),
+    // 5.º = producto que sale (ClaseSalida): libras y Lb/hora por producto, coco / plano… (1 dic 2026).
+    bandejas: bandejas.map(b => [b.c, b.t, Number(b.g), b.d, b.k]),
     entradas: entradas.map(e => [e.c, e.i, e.s]),
     pausas: pausas.map(e => [e.c, e.i, e.s]),
   };
