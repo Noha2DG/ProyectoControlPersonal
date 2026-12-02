@@ -15,7 +15,7 @@ function aNumero(rows: any[]) {
 }
 
 // GET /api/presentacion  (público — lo usan pantallas de captura y pedidos)
-router.get("/", async (_req: Request, res: Response) => {
+router.get("/", requireAuth, async (_req: Request, res: Response) => {
   try {
     const rows: any[] = await prisma.$queryRaw`
       SELECT Codigo, Descripcion, Abreviatura, TipoMedida, PesoKG, PesoLb, CajasXMaster, Activo

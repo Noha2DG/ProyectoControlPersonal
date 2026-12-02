@@ -16,7 +16,7 @@ function formatear(rows: any[]) {
 }
 
 // GET /api/ciclo?piscinaId=123
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", requireAuth, async (req: Request, res: Response) => {
   try {
     const piscinaId = req.query.piscinaId ? Number(req.query.piscinaId) : undefined;
     const rows: any[] = piscinaId

@@ -5,7 +5,7 @@ import { requireAuth, requirePerm } from "../middleware/auth.ts";
 const router = Router();
 
 // GET /api/clase  (público — lo usan pantallas de captura para llenar combos)
-router.get("/", async (_req: Request, res: Response) => {
+router.get("/", requireAuth, async (_req: Request, res: Response) => {
   try {
     const rows: any[] = await prisma.$queryRaw`
       SELECT Clase, Familia, Proceso, Descripcion, TipoClase, Activo FROM Clase ORDER BY Descripcion ASC

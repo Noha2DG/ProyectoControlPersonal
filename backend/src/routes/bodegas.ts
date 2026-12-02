@@ -1,5 +1,6 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.ts";
+import { requireAuth } from "../middleware/auth.ts";
 
 const router = Router();
 
@@ -10,7 +11,7 @@ const router = Router();
 // ?generan=1 devuelve solo las que generan correlativo de polín — las que tienen Letra. Es lo que
 // necesita el selector de "Nuevo pallet": Descongelado o un Blast son bodegas reales pero no
 // producen polines, y ofrecerlas ahí sería ofrecer un código que no se puede formar.
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", requireAuth, async (req: Request, res: Response) => {
   try {
     const soloGeneran = String(req.query.generan ?? "") === "1";
     const rows: any[] = await prisma.$queryRawUnsafe(`

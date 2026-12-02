@@ -6,7 +6,7 @@ import { FINCA_IMPORTACION } from "../lib/liberacionMP.ts";
 const router = Router();
 
 // GET /api/piscina?finca=E0001  (público — filtra por finca para drill-down)
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", requireAuth, async (req: Request, res: Response) => {
   try {
     const finca = req.query.finca as string | undefined;
     const rows: any[] = finca

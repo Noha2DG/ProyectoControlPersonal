@@ -19,7 +19,7 @@ function normalizarTipo(valor: any): string {
 }
 
 // GET /api/clientes?tipo=Local  (público — lo usan pantallas de pedidos)
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", requireAuth, async (req: Request, res: Response) => {
   try {
     const tipo = TIPOS_CLIENTE.includes(String(req.query.tipo ?? "")) ? String(req.query.tipo) : null;
     const rows: any[] = tipo

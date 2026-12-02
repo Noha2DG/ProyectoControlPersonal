@@ -34,7 +34,7 @@ function modoPesaje(v: any): string | null | undefined {
 // remisión ofrece las 74 áreas —  incluidas Baño, Cafetería y RRHH—  y bodega puede despachar
 // producto a un lugar donde no hay dónde ponerlo. Quien tiene bodega es un destino real; quien no,
 // es un lugar donde la gente marca pero el camarón no pasa.
-router.get("/", async (_req: Request, res: Response) => {
+router.get("/", requireAuth, async (_req: Request, res: Response) => {
   try {
     const rows: any[] = await prisma.$queryRaw`
       SELECT a.Codigo, a.Nombre, a.Grupo, a.GeneraPaga, a.Activa, a.EsPesadora, a.ModoPesaje,

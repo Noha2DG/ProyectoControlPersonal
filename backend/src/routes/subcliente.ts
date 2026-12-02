@@ -9,7 +9,7 @@ function formatear(rows: any[]) {
 }
 
 // GET /api/subcliente?cliente=10  (público — lo usan pantallas de pedidos)
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", requireAuth, async (req: Request, res: Response) => {
   try {
     const cliente = req.query.cliente ? Number(req.query.cliente) : undefined;
     const rows: any[] = cliente
