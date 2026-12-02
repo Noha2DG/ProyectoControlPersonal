@@ -625,7 +625,7 @@ function Produccion() {
       return palabras.every(w => texto.includes(w));
     });
   }, [porPersona, ranking, esRanking, buscar]);
-  const cols = (esRanking ? 7 : 6) + productos.length;
+  const cols = (esRanking ? 8 : 7) + productos.length;
 
   return (
     <div>
@@ -728,6 +728,7 @@ function Produccion() {
               ))}
               <th className="px-3 py-3 text-right">{productos.length ? "Libras total" : "Libras"}</th>
               <th className="px-3 py-3 text-right" title="Libra válida ÷ horas: desde su entrada al área del día hasta cada bandeja, sin cafetería ni permisos (mismo cálculo que destajo). Rojo: menos de 4; verde: 4 o más.">Lb/hora</th>
+              <th className="px-3 py-3 text-center" title="Meta del día: Coco 112 bandejas, Plano 68 (si hizo de los dos, suma la parte de cada uno). Verde con flecha: llegó y puede retirarse.">Meta</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -745,7 +746,7 @@ function Produccion() {
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-gray-500">Libras por producto: {productos.join(", ") || "—"} (Coco = E95/E96/E98, Plano = E90/E97, P&D = E83, Jalapeño = E94, Queso = E88). Con "Ver por producto", cada producto muestra debajo su Lb/hora con el mismo cálculo; en gris si la persona hizo menos de {MIN_BANDEJAS_LBH} bandejas de ese producto. Solo bandejas guardadas y no anuladas, pesadas en modo Empanizado. Lb/hora: mismo cálculo que destajo (desde la entrada al área del día hasta cada bandeja, sin cafetería ni permisos); la ponderada es el total de libras válidas entre el total de horas. "—" = sin entrada al área ese día. Lb/hora en rojo: menos de 4; en verde: 4 o más. La posición es la que la persona tenía el día que pesó.</p>
+      <p className="mt-2 text-xs text-gray-500">Libras por producto: {productos.join(", ") || "—"} (Coco = E95/E96/E98, Plano = E90/E97, P&D = E83, Jalapeño = E94, Queso = E88). Con "Ver por producto", cada producto muestra debajo su Lb/hora con el mismo cálculo; en gris si la persona hizo menos de {MIN_BANDEJAS_LBH} bandejas de ese producto. Solo bandejas guardadas y no anuladas, pesadas en modo Empanizado. Lb/hora: mismo cálculo que destajo (desde la entrada al área del día hasta cada bandeja, sin cafetería ni permisos); la ponderada es el total de libras válidas entre el total de horas. "—" = sin entrada al área ese día. Lb/hora en rojo: menos de 4; en verde: 4 o más. Meta del día: Coco 112 bandejas, Plano 68; si hizo de los dos cuenta la parte de cada uno; en varios días, la meta por cada día trabajado. La posición es la que la persona tenía el día que pesó.</p>
       {verAnalisis && desde === hasta && datos && (
         <AnalisisDiaEmpanizadoModal fecha={desde} datos={datos} destino={destino} marca={titulo} pedir={pedir} productoDe={productoDe} onCerrar={() => setVerAnalisis(false)} />
       )}
@@ -1021,6 +1022,46 @@ const sinTildes = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").
 // YA REDONDEADO a 2 decimales: 3.998 se ve "4.00" y debe salir verde.
 const META_LBH = 4;
 
+// Meta del día en bandejas (usuario, 2 dic 2026): Coco 112, Plano 68. Quien llega puede retirarse.
+// Si hizo de los dos, cuenta la fracción de cada uno (60 coco + 30 plano = 0.54 + 0.44 = 98 %). En un
+// rango de varios días la meta se multiplica por los días trabajados. Otros productos no tienen meta.
+const META_BANDEJAS = { Coco: 112, Plano: 68 };
+function avanceMeta(p) {
+  let avance = 0, principal = null;
+  for (const [pr, meta] of Object.entries(META_BANDEJAS)) {
+    const b = p.BandejasPor?.[pr] ?? 0;
+    if (!b) continue;
+    avance += b / meta;
+    if (!principal || b > (p.BandejasPor[principal] ?? 0)) principal = pr;
+  }
+  if (!principal) return null;
+  avance /= Math.max(1, p.Dias || 1);
+  const faltan = avance >= 1 ? 0 : Math.ceil((1 - avance) * Math.max(1, p.Dias || 1) * META_BANDEJAS[principal]);
+  return { avance, faltan, principal };
+}
+
+function CeldaMeta({ p }) {
+  const m = avanceMeta(p);
+  if (!m) return <td className="px-3 py-2 text-center text-gray-300">—</td>;
+  const pct = Math.min(100, Math.round(m.avance * 100));
+  if (m.faltan === 0) return (
+    <td className="px-3 py-2 text-center" title={`Llegó a la meta (${Math.round(m.avance * 100)} %): puede retirarse`}>
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2 py-0.5 text-xs font-bold whitespace-nowrap">
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M14 4h5v16h-5" /><path d="M3 12h11" /><path d="M10 8l4 4-4 4" />
+        </svg>
+        Meta
+      </span>
+    </td>
+  );
+  return (
+    <td className="px-3 py-2" title={`${pct} % de la meta; faltan ${m.faltan} bandejas de ${m.principal}`}>
+      <div className="text-[11px] text-stone-500 text-right tabular-nums whitespace-nowrap">faltan {m.faltan}</div>
+      <div className="h-1.5 rounded-full bg-stone-200 overflow-hidden"><div className="h-full bg-amber-500" style={{ width: `${pct}%` }} /></div>
+    </td>
+  );
+}
+
 function FilaPersona({ p, abierta, onClick, nuevaMesa, puesto = null, cols = 6, productos = [], verProductos = false }) {
   const color = p.LbHora == null ? "" : Math.round(p.LbHora * 100) / 100 < META_LBH ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700";
   return (
@@ -1057,6 +1098,7 @@ function FilaPersona({ p, abierta, onClick, nuevaMesa, puesto = null, cols = 6, 
           {p.LbHora == null ? <span className="text-gray-400">—</span>
             : <span className={`inline-block min-w-[3.5rem] rounded-md px-2 py-0.5 font-bold ${color}`}>{kg(p.LbHora)}</span>}
         </td>
+        <CeldaMeta p={p} />
       </tr>
       {abierta && (
         <tr><td colSpan={cols} className="bg-slate-50 px-6 py-2">
