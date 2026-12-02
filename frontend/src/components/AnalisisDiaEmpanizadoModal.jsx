@@ -207,12 +207,12 @@ function hallazgos(antes, hoy, a) {
   // 2. Escalera: cuánto cambiaron las libras y qué parte explica la mayoría.
   const dif = hoy.lb - antes.lb, signo = dif >= 0 ? 1 : -1;
   const nombre = {
-    personas: v => (v < 0 ? "menos personas" : "más personas"),
-    jornada: v => (v < 0 ? "jornada más corta" : "jornada más larga"),
+    horas: v => (v < 0 ? "menos horas trabajadas" : "más horas trabajadas"),
     mezcla: () => "el cambio de producto",
     ritmo: v => (v < 0 ? "menor ritmo" : "mejor ritmo") + (a.huboMezcla ? " con el mismo producto" : ""),
   };
-  const mayor = Object.entries(a.ef).filter(([, v]) => v * signo > 0).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0];
+  const pasosEsc = { horas: a.ef.personas + a.ef.jornada, mezcla: a.ef.mezcla, ritmo: a.ef.ritmo };
+  const mayor = Object.entries(pasosEsc).filter(([, v]) => v * signo > 0).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0];
   const escalera = Math.abs(dif) < 1 ? "Las libras quedaron casi iguales"
     : `${ent(Math.abs(dif))} lb ${dif < 0 ? "menos" : "más"}` + (mayor
       ? `: ${Math.abs(mayor[1]) >= Math.abs(dif) * 0.5 ? "la mayor parte" : "lo que más pesó"} fue ${nombre[mayor[0]](mayor[1])} (${mayor[1] < 0 ? "−" : "+"}${ent(Math.abs(mayor[1]))} lb)` : "");
@@ -222,21 +222,14 @@ function hallazgos(antes, hoy, a) {
   // Con menos de la mitad de las horas del día comparables, el grupo es una muestra chica: se dice así.
   const chica = m.n > 0 && m.cobertura < 0.5;
   const gente = chica
-    ? `Solo ${m.n} de ${hoy.personas} personas hicieron el mismo producto los dos días (${num(m.cobertura * 100, 0)} % de las horas): no representa al grupo`
+    ? `La comparación cubre solo el ${num(m.cobertura * 100, 0)} % de las horas del día (el resto fue otro producto o gente nueva): no representa al grupo`
     : !m.n ? (a.huboMezcla ? "Nadie hizo el mismo producto los dos días: no se puede comparar a la misma gente"
       : "Nadie repitió del día anterior: no se puede comparar a la misma gente")
     : dM <= -0.15 ? `La misma gente${conProd} trabajó más lento: ${m.n - m.mejoraron} de ${m.n} bajaron`
     : dM >= 0.15 ? `La misma gente${conProd} trabajó mejor: ${m.mejoraron} de ${m.n} mejoraron`
     : Math.abs(dTot) >= 0.15 ? `La misma gente${conProd} rindió igual: el cambio vino ${a.huboMezcla && Math.abs(a.ef.mezcla) > Math.abs(a.ef.ritmo) ? "del producto" : "de quién vino"}`
     : `La misma gente${conProd} rindió igual que el día anterior`;
-  // 4. Qué tan parejo: cuánta gente quedó bajo la meta.
-  const b0 = antes.personas ? antes.bajoMeta / antes.personas : 0, b1 = hoy.personas ? hoy.bajoMeta / hoy.personas : 0;
-  const parejo = b1 - b0 >= 0.03 ? `Más gente bajo ${META_LBH} lb/hr: ${hoy.bajoMeta} de ${hoy.personas} (antes ${antes.bajoMeta} de ${antes.personas})`
-    : b0 - b1 >= 0.03 ? `Menos gente bajo ${META_LBH} lb/hr: ${hoy.bajoMeta} de ${hoy.personas} (antes ${antes.bajoMeta} de ${antes.personas})`
-    : `Igual de parejo: ${hoy.bajoMeta} de ${hoy.personas} bajo ${META_LBH} lb/hr`;
-  // Con otro producto la meta de 4 lb/hr no pesa igual (Plano va más lento que Coco): se avisa.
-  const parejoNota = a.huboMezcla ? " (incluye el cambio de producto)" : "";
-  return { factores, escalera, gente, parejo: parejo + parejoNota };
+  return { factores, escalera, gente };
 }
 
 function Delta({ a, b, d = 0 }) {
@@ -267,13 +260,15 @@ function Factor({ t, antes, hoy, a, b, principal }) {
 
 // Escalera: libras del día anterior, cada efecto y las libras del día. Con un solo producto los dos días
 // no hay paso de "cambio de producto".
+// Personas y jornada van juntas como "horas trabajadas" (usuario, 3 dic 2026: quitar la jornada y
+// resaltar lo que se gana o pierde por ritmo); en gris, y el ritmo en color fuerte.
 function Escalera({ antes, hoy, ef, conMezcla, sinComun }) {
+  const horas = ef.personas + ef.jornada;
   const pasos = [
-    [ef.personas, [ef.personas <= 0 ? "Menos" : "Más", "personas"]],
-    [ef.jornada, ["Jornada", ef.jornada <= 0 ? "más corta" : "más larga"]],
-    ...(conMezcla ? [[ef.mezcla, ["Cambio de", "producto"]]] : []),
+    [horas, [horas <= 0 ? "Menos horas" : "Más horas", "trabajadas"], false],
+    ...(conMezcla ? [[ef.mezcla, ["Cambio de", "producto"], true]] : []),
     // Sin producto en común el ritmo con el mismo producto no existe: no se dibuja un "+0".
-    ...(sinComun ? [] : [[ef.ritmo, conMezcla ? [ef.ritmo >= 0 ? "Mejor ritmo" : "Menor ritmo", "mismo producto"] : [ef.ritmo >= 0 ? "Mejor" : "Menor", "ritmo"]]]),
+    ...(sinComun ? [] : [[ef.ritmo, conMezcla ? [ef.ritmo >= 0 ? "Mejor ritmo" : "Menor ritmo", "mismo producto"] : [ef.ritmo >= 0 ? "Mejor" : "Menor", "ritmo"], true]]),
   ];
   const W = 520, base = 220, top = 34, x0 = 24, ancho = conMezcla ? 62 : 72;
   const paso = (W - 2 * x0 - ancho) / (pasos.length + 1);
@@ -290,7 +285,7 @@ function Escalera({ antes, hoy, ef, conMezcla, sinComun }) {
       <line x1="16" x2={W - 6} y1={base} y2={base} stroke="#e7e5e4" />
       <rect x={x0} y={Y(antes)} width={ancho} height={base - Y(antes)} rx="4" fill="#a8a29e" />
       <text x={x0 + ancho / 2} y={Y(antes) - 7} textAnchor="middle" fontSize="14" fontWeight="800" fill="#1c1917">{ent(antes)}</text>
-      {pasos.map(([v], i) => {
+      {pasos.map(([v, , esRitmo], i) => {
         const x = x0 + paso * (i + 1), desde = corrido, hasta = corrido + v;
         corrido = hasta;
         const y1 = Y(Math.max(desde, hasta)), alto = Math.max(Math.abs(Y(desde) - Y(hasta)), 2);
@@ -298,8 +293,10 @@ function Escalera({ antes, hoy, ef, conMezcla, sinComun }) {
         return (
           <g key={i}>
             <line x1={x - paso + ancho} x2={x} y1={Y(desde)} y2={Y(desde)} stroke="#d6d3d1" strokeDasharray="3 3" />
-            <rect x={x} y={y1} width={ancho} height={alto} rx="3" fill={sube ? "#22c55e" : i === 0 ? "#ef4444" : "#f87171"} />
-            <text x={x + ancho / 2} y={sube ? y1 - 7 : y1 + alto + 16} textAnchor="middle" fontSize="14" fontWeight="800" fill={sube ? "#15803d" : "#b91c1c"}>
+            <rect x={x} y={y1} width={ancho} height={alto} rx="3"
+              fill={esRitmo ? (sube ? "#16a34a" : "#dc2626") : "#d6d3d1"} stroke={esRitmo ? (sube ? "#14532d" : "#7f1d1d") : "none"} strokeWidth="1.5" />
+            <text x={x + ancho / 2} y={sube ? y1 - 7 : y1 + alto + 16} textAnchor="middle" fontSize={esRitmo ? 16 : 13} fontWeight="800"
+              fill={esRitmo ? (sube ? "#15803d" : "#b91c1c") : "#78716c"}>
               {sube ? "+" : "−"}{ent(Math.abs(v))}
             </text>
           </g>
@@ -476,6 +473,24 @@ export function ContenidoAnalisisDia({ fecha, fechaAntes, antes, hoy, marca, cor
         <div className="rounded-2xl border border-stone-200 bg-white px-5 py-4" style={{ breakInside: "avoid" }}>
           <p className="text-[10px] uppercase tracking-[0.12em] font-bold text-stone-400">De dónde salen las libras · {dA} → {dH}</p>
           <p className="text-[15px] font-extrabold leading-snug">{h.escalera}</p>
+          {(() => {
+            // Lo que se ganó o perdió por ritmo = las horas del día × el cambio de Lb/hr (producto + gente).
+            const porRitmo = a.ef.mezcla + a.ef.ritmo, gana = porRitmo >= 0;
+            const sg = v => `${v >= 0 ? "+" : "−"}${ent(Math.abs(v))} lb`;
+            return (
+              <div className="mt-2 rounded-xl px-4 py-2.5 flex items-center gap-4 [&>div]:shrink-0" style={{ background: gana ? "#dcfce7" : "#fee2e2" }}>
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.12em] font-bold" style={{ color: gana ? "#15803d" : "#b91c1c" }}>Por ritmo {gana ? "se ganaron" : "se perdieron"}</p>
+                  <p className="text-[30px] font-black tabular-nums leading-none whitespace-nowrap" style={{ color: gana ? "#15803d" : "#b91c1c" }}>{sg(porRitmo)}</p>
+                </div>
+                <p className="text-[12px] text-stone-700 leading-snug">
+                  {num(antes.ritmo)} → {num(hoy.ritmo)} lb/hr en las {ent(hoy.horas)} horas del día.
+                  {a.sinComun ? " Sin producto en común: todo viene del cambio de producto."
+                    : a.huboMezcla ? <> Cambio de producto <b>{sg(a.ef.mezcla)}</b> · ritmo con el mismo producto <b>{sg(a.ef.ritmo)}</b>.</> : null}
+                </p>
+              </div>
+            );
+          })()}
           <Escalera antes={antes.lb} hoy={hoy.lb} ef={a.ef} conMezcla={a.huboMezcla} sinComun={a.sinComun} />
           <p className="text-[12px] text-stone-600 leading-snug">
             Con el ritmo del {dA}, las horas del {dH} habrían dado <b>{ent(a.conRitmoAnterior)} lb</b>. Se pesaron <b>{ent(hoy.lb)}</b>
@@ -517,31 +532,11 @@ export function ContenidoAnalisisDia({ fecha, fechaAntes, antes, hoy, marca, cor
               </>) : <p className="text-[13px] font-bold text-stone-500 mt-1">Ninguna</p>}
             </div>
           </div>
-          <p className="mt-3 text-[13px] font-bold">{h.parejo}</p>
-          <table className="w-full mt-1 text-[13px] tabular-nums">
-            <thead>
-              <tr className="text-[10px] uppercase tracking-wider text-stone-500 border-b border-stone-200">
-                <th className="text-left font-bold py-1">Qué tan parejo</th><th className="text-right font-bold">{dA}</th><th className="text-right font-bold">{dH}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b border-stone-100"><td className="py-1.5">Mediana (lb/hr)</td><td className="text-right">{num(antes.mediana)}</td><td className="text-right font-bold">{num(hoy.mediana)}{flecha(antes.mediana, hoy.mediana)}</td></tr>
-              <tr className="border-b border-stone-100"><td className="py-1.5">Personas bajo {META_LBH} lb/hr</td><td className="text-right">{antes.bajoMeta} de {antes.personas}</td>
-                <td className="text-right font-bold">{hoy.bajoMeta} de {hoy.personas}{flecha(antes.personas ? antes.bajoMeta / antes.personas : null, hoy.personas ? hoy.bajoMeta / hoy.personas : null, true)}</td></tr>
-              <tr><td className="py-1.5">Variación entre personas</td><td className="text-right">{num(antes.cv, 0)} %</td><td className="text-right font-bold">{num(hoy.cv, 0)} %{flecha(antes.cv, hoy.cv, true)}</td></tr>
-            </tbody>
-          </table>
         </div>
       </div>
 
-      <div className="mt-3 rounded-2xl px-5 py-4 grid gap-5 text-white" style={{ background: "#1c1917", gridTemplateColumns: "1.2fr 1fr", breakInside: "avoid" }}>
+      <div className="mt-3 rounded-2xl px-5 py-4 text-white" style={{ background: "#1c1917", breakInside: "avoid" }}>
         <p className="text-[17px] font-black leading-snug">{conclusion}</p>
-        <ul className="text-[12px] leading-relaxed text-stone-300 space-y-0.5">
-          <li><b className="text-white">Eficiencia:</b> Lb/hr ponderada, no depende de cuánta gente vino.</li>
-          <li><b className="text-white">Mejora real:</b> Lb/hr de las mismas personas{a.huboMezcla ? " con el mismo producto" : ""} entre días.</li>
-          <li><b className="text-white">Explicar las libras:</b> personas × horas × ritmo{a.huboMezcla ? ", y el ritmo separado por producto" : ""}.</li>
-          <li><b className="text-white">Qué tan parejo:</b> mediana y cuántos bajo {META_LBH} lb/hr.</li>
-        </ul>
       </div>
 
       <p className="mt-2 text-[10px] text-stone-500 leading-snug">
