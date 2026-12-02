@@ -511,22 +511,8 @@ function DetalleModal({ id, puedeEditar, onClose }) {
               </tbody>
             </table>
           </div>
-          <div>
-            <h3 className="text-sm font-semibold text-gray-700 mb-2">Pesado por persona</h3>
-            <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-gray-500 border-b"><th className="py-1">Posición</th><th>Persona</th><th className="text-right">Bandejas</th><th className="text-right">Kg</th></tr></thead>
-              <tbody>
-                {d.PorPersona.map(p => (
-                  <tr key={p.Codigo} className="border-b border-gray-50">
-                    <td className="py-1.5 font-mono">{p.MesaCodigo ? `${p.MesaCodigo} #${p.Posicion}` : <span className="text-gray-400">sin posición</span>}</td>
-                    <td>{titulo(p.Nombre)} <span className="text-xs text-gray-400 font-mono">{p.Codigo}</span></td>
-                    <td className="text-right">{p.Bandejas}</td><td className="text-right font-semibold">{kg(p.Kg)}</td>
-                  </tr>
-                ))}
-                {d.PorPersona.length === 0 && <tr><td colSpan={4} className="py-3 text-center text-gray-400">Sin bandejas pesadas</td></tr>}
-              </tbody>
-            </table>
-          </div>
+          {/* "Pesado por persona" se quitó del detalle del lote (usuario, 2 dic 2026): eso está en
+              Producción por persona. */}
         </div>
       )}
     </Modal>
