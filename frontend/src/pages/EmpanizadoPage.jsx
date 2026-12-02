@@ -3,6 +3,8 @@ import { authHeader, usePuede } from "../context/AuthContext.jsx";
 import { exportarProduccionEmpanizado } from "../utils/exportExcel.js";
 import { calcularLbHora, totalLbHora, LB_POR_KG } from "../utils/destajo.js";
 import RankingEmpanizadoModal from "../components/RankingEmpanizadoModal.jsx";
+import AnalisisDiaEmpanizadoModal from "../components/AnalisisDiaEmpanizadoModal.jsx";
+import { productoDe, ordenarProductos } from "../utils/empanizado.js";
 
 // Empanizado (#/empanizado, 20 nov 2026). Para el encargado o chequeador de Empanizado:
 //   Al piso          lo que mandó Tratamiento (ya con el pick-up): se escoge y se TOMA → nace el lote.
@@ -541,6 +543,8 @@ function Produccion() {
   const [buscar, setBuscar] = useState("");
   const [orden, setOrden] = useState("banda"); // "banda" | "ranking"
   const [verRanking, setVerRanking] = useState(false);
+  // Análisis del día (2 dic 2026): libras = personas × horas × ritmo contra el día anterior trabajado.
+  const [verAnalisis, setVerAnalisis] = useState(false);
   // "Ver por producto": despliega el ritmo (Lb/hora) de cada producto en tarjetas, gráfica y tabla.
   const [porProducto, setPorProducto] = useState(false);
   // Exportación y venta local por separado (usuario, 27 nov 2026): son trabajos y pagos distintos. Todo
@@ -718,6 +722,9 @@ function Produccion() {
             </div>
             <button onClick={() => setVerRanking(true)} title="Ranking por bandejas acumuladas, para imprimir o guardar como PDF"
               className="px-3 py-1.5 rounded-lg border border-amber-600 text-amber-700 text-sm font-semibold hover:bg-amber-50">Ranking PDF</button>
+            <button onClick={() => setVerAnalisis(true)} disabled={desde !== hasta}
+              title={desde !== hasta ? "Elija un solo día (Del y al iguales)" : "Por qué subieron o bajaron las libras contra el día anterior trabajado: personas × horas × ritmo. Para imprimir o guardar como PDF"}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed">Análisis del día</button>
           </div>
         </div>
       )}
@@ -753,6 +760,9 @@ function Produccion() {
         </table>
       </div>
       <p className="mt-2 text-xs text-gray-500">Libras por producto: {productos.join(", ") || "—"} (Coco = E95/E96/E98, Plano = E90/E97, P&D = E83, Jalapeño = E94, Queso = E88). Con "Ver por producto", cada producto muestra debajo su Lb/hora con el mismo cálculo; en gris si la persona hizo menos de {MIN_BANDEJAS_LBH} bandejas de ese producto. Solo bandejas guardadas y no anuladas, pesadas en modo Empanizado. Lb/hora: mismo cálculo que destajo (desde la entrada al área del día hasta cada bandeja, sin cafetería ni permisos); la ponderada es el total de libras válidas entre el total de horas. "—" = sin entrada al área ese día. Lb/hora en rojo: menos de 4; en verde: 4 o más. La posición es la que la persona tenía el día que pesó.</p>
+      {verAnalisis && desde === hasta && datos && (
+        <AnalisisDiaEmpanizadoModal fecha={desde} datos={datos} destino={destino} marca={titulo} pedir={pedir} productoDe={productoDe} onCerrar={() => setVerAnalisis(false)} />
+      )}
       {verRanking && (
         <RankingEmpanizadoModal lista={ranking} desde={desde} hasta={hasta} marca={titulo} onCerrar={() => setVerRanking(false)}
           totales={{ personas: porPersona.length, bandejas: tot.b, lb: tot.lb, ponderada: porPersona.ponderada }} />
@@ -763,15 +773,8 @@ function Produccion() {
 
 const AMBAR = "#D97706"; // amber-600: el color de Empanizado; validado (contraste ≥ 3:1 sobre blanco)
 // Libras y ritmo por producto (usuario, 1 dic 2026): coco y plano por separado, y en venta local una
-// columna por cada producto pesado. Varias clases son el mismo producto (E95/E96/E98 coco, E90/E97
-// plano) y se suman en una columna. Una clase nueva sale con su código hasta que se agregue aquí.
-const PRODUCTO = { E95: "Coco", E96: "Coco", E98: "Coco", E90: "Plano", E97: "Plano", E83: "P&D", E94: "Jalapeño", E88: "Queso" };
-const ORDEN_PRODUCTO = ["Coco", "Plano", "P&D", "Jalapeño", "Queso"];
-const productoDe = clase => PRODUCTO[clase] ?? clase ?? "Sin producto";
-const ordenarProductos = lista => [...lista].sort((a, b) => {
-  const ia = ORDEN_PRODUCTO.indexOf(a), ib = ORDEN_PRODUCTO.indexOf(b);
-  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || String(a).localeCompare(String(b), "es");
-});
+// columna por cada producto pesado. El mapa clase → producto vive en utils/empanizado.js (lo comparte
+// el resumen diario del servidor).
 // Colores de las líneas por producto en la gráfica (el total sigue en ámbar).
 const COLOR_PRODUCTO = { Coco: "#0f766e", Plano: "#7c3aed", "P&D": "#2563eb", "Jalapeño": "#15803d", Queso: "#b45309" };
 const colorProducto = (nombre, i) => COLOR_PRODUCTO[nombre] ?? ["#be185d", "#0369a1", "#4d7c0f"][i % 3];

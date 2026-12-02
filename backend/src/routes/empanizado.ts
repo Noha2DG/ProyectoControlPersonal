@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import prisma from "../lib/prisma.ts";
 import { requireAuth, requirePerm, requireAnyPerm, AuthRequest } from "../middleware/auth.ts";
 import { hoyGT } from "../lib/dateGT.ts";
+import { historial } from "../lib/resumenEmpanizado.ts";
 import {
   ErrorEmpanizado, saldoPiso, tomarDelPiso, listarLotes, detalleLote, bajarAlPiso, registrarDescarte,
   deshacerMovimiento, cerrarLote, reabrirLote, reporteProduccion, tiemposProduccion, ritmoAnterior,
@@ -105,6 +106,16 @@ router.get("/reporte", requirePerm("empanizado", "reporte"), async (req: AuthReq
     const [filas, tiempos, anterior] = await Promise.all([reporteProduccion(prisma, desde, hasta), tiemposProduccion(prisma, desde, hasta),
       desde === hasta ? ritmoAnterior(prisma, desde) : null]);
     res.json({ desde, hasta, filas, tiempos, anterior });
+  } catch (err) { responder(res, err); }
+});
+
+// GET /api/empanizado/historial?fecha&destino — los últimos 20 días trabajados antes de `fecha`, ya
+// resumidos (lib/resumenEmpanizado.ts), para comparar el Análisis del día contra lo normal.
+router.get("/historial", requirePerm("empanizado", "reporte"), async (req: AuthRequest, res: Response) => {
+  try {
+    const fecha = req.query.fecha ? validarFecha(req.query.fecha) : hoyGT();
+    const destino = req.query.destino === "LOCAL" ? "LOCAL" : "EXPORTACION";
+    res.json({ fecha, destino, dias: await historial(prisma, fecha, destino) });
   } catch (err) { responder(res, err); }
 });
 
