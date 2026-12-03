@@ -956,6 +956,12 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null, productos = null })
                 {x.lb > 0 && <>
                   <rect x={hoyX} y={base - hb} width={barW} height={hb} rx="2" fill="#fcd9a8" />
                   <text x={hoyX + barW / 2} y={hb > 16 ? base - hb + 11 : base - hb - 3} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#92400e">{Math.round(x.lb).toLocaleString("es-GT")}</text>
+                  {/* ▲/▼ contra el día anterior a la misma hora (usuario, 3 dic 2026), como en "Ver por hora":
+                      debajo del número si cabe en la barra; si la barra es bajita, encima del número. */}
+                  {x.ant && Math.round(x.lb) !== Math.round(x.ant.lb) && (
+                    <text x={hoyX + barW / 2} y={hb > 28 ? base - hb + 23 : hb > 16 ? base - hb - 3 : base - hb - 14} textAnchor="middle" fontSize="10"
+                      fill={x.lb > x.ant.lb ? "#047857" : "#b91c1c"}>{x.lb > x.ant.lb ? "▲" : "▼"}</text>
+                  )}
                 </>}
               </g>
             );
