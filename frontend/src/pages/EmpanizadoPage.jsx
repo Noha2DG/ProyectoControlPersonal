@@ -839,15 +839,22 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null, productos = null })
   }, [horas.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!horas.length) return <div ref={caja} />;
 
-  const W = anchoPx, H = 180, L = 34, R = 14, T = 20, B = 24; // 180 px de alto fijo (usuario, 26 nov 2026: "más pequeña")
+  // 230 px de alto (usuario, 3 dic 2026: con las barras de libras necesita un poco más que los 180 de antes).
+  const W = anchoPx, H = 230, L = 34, R = 14, T = 20, B = 24;
   const vals = horas.flatMap(x => [x.lbp, x.ant?.lbp, ...(productos ?? []).map(pr => x.prod[pr]?.lbp)]).filter(v => v != null);
   const bruto = Math.max(...vals, ponderada ?? 0) * 1.15;
   const paso = [1, 2, 2.5, 5, 10, 20, 25, 50].find(s => bruto / s <= 3) ?? 100;
   const tope = Math.ceil(bruto / paso) * paso;
   const n = horas.length;
-  const X = i => (n === 1 ? L + (W - L - R) / 2 : L + (i * (W - L - R)) / (n - 1));
+  // Cada hora es una franja (las barras necesitan su ancho); el punto va al centro de la franja.
+  const ancho = (W - L - R) / n;
+  const X = i => L + ancho * (i + 0.5);
   const Y = v => T + (1 - v / tope) * (H - T - B);
-  const ancho = n === 1 ? W - L - R : (W - L - R) / (n - 1);
+  // Barras de libras pesadas en la hora (usuario, 3 dic 2026), en su propia escala: la más alta llega a
+  // la mitad de la gráfica, para que no tape las líneas de ritmo. El valor va escrito en la barra.
+  const maxLb = Math.max(...horas.flatMap(x => [x.lb, x.ant?.lb ?? 0]), 1);
+  const altoBarra = v => (v / maxLb) * (H - T - B) * 0.5;
+  const barW = Math.max(6, Math.min(30, ancho * (hayAnterior ? 0.3 : 0.45)));
   // La línea se corta donde una hora no tuvo bandejas (no se inventa el tramo).
   let d = "", abierto = false;
   horas.forEach((x, i) => {
@@ -861,7 +868,7 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null, productos = null })
     const valle = (a == null || v < a) && (s == null || v < s) && (a != null || s != null);
     const y = Y(v);
     const abajo = (valle && y + 16 < H - B) || y - 10 < 10;
-    return { y: abajo ? y + 16 : y - 9, ancla: n > 1 && i === 0 ? "start" : n > 1 && i === n - 1 ? "end" : "middle" };
+    return { y: abajo ? y + 16 : y - 9, ancla: "middle" };
   };
   let dAnt = "", abiertoAnt = false;
   horas.forEach((x, i) => {
@@ -886,8 +893,12 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null, productos = null })
     <div className="bg-white rounded-xl shadow p-4 mb-4">
       <div className="flex flex-wrap items-baseline gap-x-3 mb-1">
         <h3 className="font-bold text-stone-800">Ritmo del día</h3>
-        <p className="text-xs text-stone-500">Libras por persona en cada hora: lo pesado en esa hora ÷ las personas que pesaron.</p>
+        <p className="text-xs text-stone-500">Líneas: libras por persona en cada hora (lo pesado ÷ las personas que pesaron). Barras: libras pesadas en la hora.</p>
         <span className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-stone-600">
+          <span className="flex items-center gap-1.5">
+            <svg width="12" height="10" aria-hidden="true"><rect width="12" height="10" rx="2" fill="#fcd9a8" /></svg>
+            libras{hayAnterior && <svg width="12" height="10" className="ml-1" aria-hidden="true"><rect width="12" height="10" rx="2" fill="#e7e5e4" /></svg>}{hayAnterior && " libras día anterior"}
+          </span>
           {(hayAnterior || lineasProducto.length > 0) && (
             <span className="flex items-center gap-1.5">
               <svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke={AMBAR} strokeWidth="2" /><circle cx="11" cy="4" r="3" fill={AMBAR} /></svg>
@@ -931,7 +942,24 @@ function RitmoDelDia({ bandejas, ponderada, anterior = null, productos = null })
               <line x1={L} x2={W - R} y1={Y(ponderada)} y2={Y(ponderada)} stroke="#78716c" strokeWidth="1.5" strokeDasharray="5 4" />
             </g>
           )}
-          {hv && <line x1={X(hover)} x2={X(hover)} y1={T - 6} y2={H - B} stroke="#d6d3d1" strokeWidth="1" />}
+          {hv && <rect x={X(hover) - ancho / 2} y={T - 6} width={ancho} height={H - B - T + 6} fill="#f5f5f4" />}
+          {/* Barras de libras: día anterior (gris, izquierda) y este día (ámbar claro, derecha). */}
+          {horas.map((x, i) => {
+            const base = H - B, hoyX = hayAnterior ? X(i) + 1 : X(i) - barW / 2;
+            const hb = altoBarra(x.lb), ha = x.ant ? altoBarra(x.ant.lb) : 0;
+            return (
+              <g key={`b${x.h}`}>
+                {x.ant && <>
+                  <rect x={X(i) - barW - 1} y={base - ha} width={barW} height={ha} rx="2" fill="#e7e5e4" />
+                  <text x={X(i) - barW / 2 - 1} y={ha > 16 ? base - ha + 11 : base - ha - 3} textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#78716c">{Math.round(x.ant.lb).toLocaleString("es-GT")}</text>
+                </>}
+                {x.lb > 0 && <>
+                  <rect x={hoyX} y={base - hb} width={barW} height={hb} rx="2" fill="#fcd9a8" />
+                  <text x={hoyX + barW / 2} y={hb > 16 ? base - hb + 11 : base - hb - 3} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#92400e">{Math.round(x.lb).toLocaleString("es-GT")}</text>
+                </>}
+              </g>
+            );
+          })}
           {/* Día anterior debajo de la de hoy: gris, sin etiquetas fijas (el valor sale al pasar el mouse). */}
           <path d={dAnt} fill="none" stroke={GRIS_ANT} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
           {horas.map((x, i) => x.ant != null && (
