@@ -351,12 +351,12 @@ export default function EtiquetadoPage() {
               </div>
               {resumen && resumen.Objetivo == null && (
                 // Pedido general: no hay objetivo, así que no hay porcentaje, pendiente ni barra que
-                // mostrar — solo lo que se acumula. Ver project_pedido_general_design.
+                // mostrar — solo lo que hay en bodega. "Declarados" (suma de capturas) se quitó el
+                // 4 dic 2026: al usuario no le sirve. Ver project_pedido_general_design.
                 <div className="flex items-center gap-4 text-sm">
                   <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">
                     Almacenaje
                   </span>
-                  <span><span className="font-semibold text-gray-800">{resumen.Acumulado}</span> <span className="text-gray-400">declarados</span></span>
                   <span title="Master escaneados que siguen en bodega; lo que ya salió no cuenta"><span className="font-semibold text-blue-700">{resumen.EnBodega}</span> <span className="text-gray-400">en bodega</span></span>
                   <span className="text-xs text-gray-400 italic">sin cantidad planificada</span>
                 </div>
