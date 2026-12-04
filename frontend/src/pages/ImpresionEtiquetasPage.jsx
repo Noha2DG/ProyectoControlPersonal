@@ -31,7 +31,7 @@ function cuadreLinea(objetivo, escaneado) {
   return escaneado < objetivo ? "Incompleto" : "Sobrante";
 }
 
-const HIST_COL_DEFAULTS = { correlativo: 110, estatus: 90, impresoPor: 110, fecha: 130, veces: 100, acciones: 110 };
+const HIST_COL_DEFAULTS = { correlativo: 110, estatus: 90, impresoPor: 110, fecha: 130, veces: 100, acciones: 170 };
 const HIST_COLS = Object.keys(HIST_COL_DEFAULTS);
 
 // Navega al protocolo oroetiqueta://, que un manejador registrado en Windows traduce al comando de
@@ -412,7 +412,7 @@ export default function ImpresionEtiquetasPage() {
     if (!reserva.Reservadas) {
       await mostrarAlerta(
         "No quedó ninguna etiqueta por imprimir en ese rango — ya están todas confirmadas. " +
-        "Si necesitas volver a sacarlas, usa la reimpresión.", "advertencia");
+        "Para volver a sacar una que se perdió, usa Reimprimir en el Historial de la captura.", "advertencia");
       return false;
     }
 
@@ -526,6 +526,41 @@ export default function ImpresionEtiquetasPage() {
       fetchOrdenes(fecha);
     } catch (err) {
       await mostrarAlerta("No se pudo anular: " + err.message);
+    }
+  };
+
+  // Vuelve a sacar en papel una etiqueta que ya se imprimió (se perdió, se mojó, se despegó) con el
+  // MISMO correlativo: no crea otro master ni otro QR, así que nada se duplica. Si el master ya está
+  // en bodega, el backend responde 409 diciendo dónde quedó y se pide confirmar (queda "forzada").
+  // Recibe { EtiquetaId, OrdenId, Correlativo } — sirve igual desde el historial de la captura que
+  // desde "Consultar etiqueta".
+  const handleReimprimir = async (etiqueta) => {
+    const motivo = prompt(`Motivo de la reimpresión de ${etiqueta.Correlativo} (ej. etiqueta perdida, dañada):`);
+    if (!motivo || !motivo.trim()) return;
+    const pedir = (forzar) => fetch(`/api/etiqueta-impresa/${etiqueta.EtiquetaId}/reimprimir`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeader() },
+      body: JSON.stringify({ Motivo: motivo.trim(), Forzar: forzar }),
+    });
+    setOrdenEnCurso(etiqueta.OrdenId);
+    try {
+      let res = await pedir(false);
+      let data = await res.json();
+      if (res.status === 409 && data.RequiereForzar) {
+        const seguir = await pedirConfirmacion(`${data.error}\n\n¿Reimprimir de todas formas?`,
+          { textoConfirmar: "Sí, reimprimir" });
+        if (!seguir) return;
+        res = await pedir(true);
+        data = await res.json();
+      }
+      if (!res.ok) { await mostrarAlerta("Error: " + data.error); return; }
+      await abrirBartender(data.OrdenId, data.EtiquetaId, data.EtiquetaId);
+    } catch (err) {
+      await mostrarAlerta("No se pudo reimprimir: " + err.message);
+    } finally {
+      setOrdenEnCurso(null);
+      fetchOrdenes(fecha);
+      if (expandidoId === etiqueta.OrdenId) cargarEtiquetas(etiqueta.OrdenId);
     }
   };
 
@@ -711,6 +746,11 @@ export default function ImpresionEtiquetasPage() {
                                 <td className="px-2 py-1">{e.CreadoEn?.slice(0, 16).replace("T", " ")}</td>
                                 <td className="px-2 py-1 text-right">{e.VecesImpresa}</td>
                                 <td className="px-2 py-1 text-center space-x-2">
+                                  {e.Estatus === "Activa" && puedeImprimir && (
+                                    <button onClick={() => handleReimprimir(e)} disabled={ordenEnCurso === e.OrdenId}
+                                      title="Vuelve a sacar esta etiqueta con el mismo correlativo (no crea otro master)"
+                                      className="text-indigo-600 hover:text-indigo-800 font-medium disabled:opacity-50">Reimprimir</button>
+                                  )}
                                   {e.Estatus === "Activa" && puedeEditar && (
                                     <button onClick={() => handleAnular(e)} className="text-red-600 hover:text-red-800 font-medium">Anular</button>
                                   )}
@@ -739,7 +779,10 @@ export default function ImpresionEtiquetasPage() {
         </div>
       )}
 
-      {mostrarConsulta && <ConsultarEtiquetaModal onCerrar={() => setMostrarConsulta(false)} />}
+      {mostrarConsulta && (
+        <ConsultarEtiquetaModal onCerrar={() => setMostrarConsulta(false)}
+          onReimprimir={puedeImprimir ? (et) => { setMostrarConsulta(false); handleReimprimir(et); } : undefined} />
+      )}
       {mostrarReporte && (
         <ReporteEtiquetasModal filas={filasReporte}
           etiqueta={`${fecha ? `Impreso el ${fmtDia(fecha)}` : "Todas las fechas"}${busqueda ? ` · "${busqueda}"` : ""}`}

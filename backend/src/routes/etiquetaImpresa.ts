@@ -93,6 +93,30 @@ async function obtenerDatosOrden(ordenId: number) {
   return rows[0] ?? null;
 }
 
+// Fila de la cola de BarTender para UNA etiqueta. Los descriptivos se copian, no se referencian: la
+// fila debe conservar lo que se imprimió aunque el pedido se edite después. ImpresoEn queda NULL
+// hasta que BarTender (o el operador) confirme. Compartida por la impresión inicial y por la
+// reimpresión de etiquetas migradas, que nunca tuvieron fila en la cola.
+async function insertarEnCola(tx: any, etiquetaId: number, ordenId: number, correlativo: string, orden: any) {
+  await tx.$executeRaw`
+    INSERT INTO ColaEtiquetaBartender
+      (EtiquetaId, OrdenId, Correlativo, CodigoPedido,
+       Cliente, CodigoCliente, Subcliente, CodigoSubcliente,
+       Clase, DescripcionClase, Proceso,
+       CodigoTalla, Talla, CodigoPresentacion, Presentacion,
+       Lote, LoteCorto, Color, Origen, Congelacion, Area, FechaProduccion)
+    VALUES (${etiquetaId}, ${ordenId}, ${correlativo}, ${orden.CodigoPedido},
+            ${orden.NombreCliente}, ${orden.CodigoCliente},
+            ${orden.NombreSubcliente}, ${orden.CodigoSubcliente},
+            ${orden.Clase}, ${orden.DescripcionClase}, ${orden.DescripcionProceso},
+            ${orden.CodigoTalla}, ${orden.DescripcionTalla},
+            ${orden.CodigoPresentacion}, ${orden.DescripcionPresentacion},
+            ${orden.Lote}, ${loteCorto(orden.Lote)}, ${orden.Color},
+            ${orden.DescripcionOrigen}, ${orden.DescripcionCongelacion}, ${orden.NombreArea},
+            ${orden.FechaProduccion})
+  `;
+}
+
 function datosDesdeOrden(orden: any, correlativo: string) {
   return {
     correlativo,
@@ -222,25 +246,7 @@ router.post("/", requireAuth, requirePerm("etiquetado", "imprimir"), async (req:
         // Cola de la etiqueta de CLIENTE (BarTender -> Epson A4). Va en la misma transacción que la
         // etiqueta interna de Zebra porque un master necesita las dos: si la transacción se revierte,
         // no debe quedar una pidiendo imprimirse sin la otra.
-        // Los descriptivos se copian, no se referencian: la fila debe conservar lo que se imprimió
-        // aunque el pedido se edite después. ImpresoEn queda NULL hasta que BarTender confirme.
-        await tx.$executeRaw`
-          INSERT INTO ColaEtiquetaBartender
-            (EtiquetaId, OrdenId, Correlativo, CodigoPedido,
-             Cliente, CodigoCliente, Subcliente, CodigoSubcliente,
-             Clase, DescripcionClase, Proceso,
-             CodigoTalla, Talla, CodigoPresentacion, Presentacion,
-             Lote, LoteCorto, Color, Origen, Congelacion, Area, FechaProduccion)
-          VALUES (${id}, ${Number(OrdenId)}, ${"E" + id}, ${orden.CodigoPedido},
-                  ${orden.NombreCliente}, ${orden.CodigoCliente},
-                  ${orden.NombreSubcliente}, ${orden.CodigoSubcliente},
-                  ${orden.Clase}, ${orden.DescripcionClase}, ${orden.DescripcionProceso},
-                  ${orden.CodigoTalla}, ${orden.DescripcionTalla},
-                  ${orden.CodigoPresentacion}, ${orden.DescripcionPresentacion},
-                  ${orden.Lote}, ${loteCorto(orden.Lote)}, ${orden.Color},
-                  ${orden.DescripcionOrigen}, ${orden.DescripcionCongelacion}, ${orden.NombreArea},
-                  ${orden.FechaProduccion})
-        `;
+        await insertarEnCola(tx, id, Number(OrdenId), "E" + id, orden);
         correlativos.push("E" + id);
       }
     }, { timeout: 60_000 });
@@ -599,6 +605,7 @@ router.get("/:id/consultar", requireAuth, requireAnyPerm([["etiquetado", "imprim
 
     res.json({
       EtiquetaId: etiquetaId,
+      OrdenId: Number(etiqueta.OrdenId),
       Correlativo: etiqueta.Correlativo,
       Estatus: etiqueta.Estatus,
       Anulacion: etiqueta.Estatus === "Anulada"
@@ -618,6 +625,95 @@ router.get("/:id/consultar", requireAuth, requireAnyPerm([["etiquetado", "imprim
       Master: master ? { ...master, ...(await ubicacionDePallet(master.PalletId)) } : null,
     });
   } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/etiqueta-impresa/:id/reimprimir  { Motivo, Forzar }
+// Vuelve a sacar en papel una etiqueta que YA se imprimió (se perdió, se mojó, se despegó) con el
+// MISMO correlativo. Es lo que la distingue de "Imprimir pendientes": aquella crea correlativos
+// nuevos —un master más que contaría en la línea y en bodega—; esta no crea nada, solo vuelve a
+// poner la fila de esta etiqueta en la cola de BarTender. Por eso no duplica información: sigue
+// habiendo una sola EtiquetaImpresa y, si el master ya está en bodega, un solo Masters. Si la
+// etiqueta perdida aparece después, escanearla la rechaza bodega como doble escaneo.
+//
+// Lo único que se pierde es la fecha de la primera impresión en la cola (ImpresoEn vuelve a NULL
+// para que BarTender la tome, y se llena de nuevo al confirmar). La traza completa queda en
+// ImpresionLog, que es lo que muestra "Consultar etiqueta".
+//
+// Si el master ya está escaneado en bodega se pide Forzar=true y el permiso etiquetado.editar
+// (decisión del 20 jul 2026, ver alterImpresionLogForzado.ts) y queda marcada como forzada. Sí se
+// permite aunque el pallet esté posicionado: reimprimir el mismo correlativo no toca el inventario,
+// y una caja sellada sin etiqueta es justo el caso que hay que poder corregir. Lo despachado no.
+router.post("/:id/reimprimir", requireAuth, requirePerm("etiquetado", "imprimir"), async (req: Request, res: Response) => {
+  try {
+    const etiquetaId = Number(req.params.id);
+    if (!etiquetaId) { res.status(400).json({ error: "Etiqueta inválida" }); return; }
+    const motivo = String(req.body?.Motivo ?? "").trim();
+    if (!motivo) { res.status(400).json({ error: "El motivo de la reimpresión es requerido" }); return; }
+    const forzar = req.body?.Forzar === true;
+
+    const etiquetaRows: any[] = await prisma.$queryRaw`
+      SELECT EtiquetaId, OrdenId, Correlativo, Estatus FROM EtiquetaImpresa WHERE EtiquetaId = ${etiquetaId} LIMIT 1
+    `;
+    if (!etiquetaRows.length) { res.status(404).json({ error: "Etiqueta no encontrada" }); return; }
+    const etiqueta = etiquetaRows[0];
+    const ordenId = Number(etiqueta.OrdenId);
+    if (etiqueta.Estatus !== "Activa") {
+      res.status(400).json({ error: `${etiqueta.Correlativo} está anulada. Reactívala primero si el master sigue existiendo.` });
+      return;
+    }
+
+    const master = await buscarMasterPorEtiqueta(prisma, etiquetaId);
+    if (master?.Estatus === "Salido") {
+      res.status(400).json({
+        error: `${etiqueta.Correlativo} ya salió de bodega${master.RemisionFolio ? ` en la remisión ${master.RemisionFolio}` : ""} — no se puede reimprimir.`,
+      });
+      return;
+    }
+    if (master && !forzar) {
+      res.status(409).json({
+        RequiereForzar: true,
+        error: `${etiqueta.Correlativo} ya está escaneado en bodega: pallet ${master.PalletCodigo}` +
+          (master.PosicionCodigo ? `, posición ${master.PosicionCodigo}` : master.NombreArea ? ` (${master.NombreArea})` : "") +
+          `. Se reimprime con el MISMO correlativo, así que no se crea otro master ni cambia el inventario.`,
+      });
+      return;
+    }
+    if (master && !tienePermiso(req, "etiquetado", "editar")) {
+      res.status(403).json({ error: "Reimprimir la etiqueta de un master que ya está en bodega requiere el permiso de editar etiquetado." });
+      return;
+    }
+
+    const orden = await obtenerDatosOrden(ordenId);
+    if (!orden) { res.status(404).json({ error: "No se encontró la captura de esta etiqueta" }); return; }
+    const operador = getOperador(req);
+
+    await prisma.$transaction(async (tx) => {
+      const cola: any[] = await tx.$queryRaw`
+        SELECT ImpresoEn FROM ColaEtiquetaBartender WHERE EtiquetaId = ${etiquetaId} FOR UPDATE
+      `;
+      if (!cola.length) {
+        // Inventario migrado: su papel lo imprimió el sistema anterior y nunca pasó por la cola.
+        await insertarEnCola(tx, etiquetaId, ordenId, etiqueta.Correlativo, orden);
+      } else if (cola[0].ImpresoEn === null) {
+        throw new ErrorNegocio(400, `${etiqueta.Correlativo} todavía no se ha confirmado en papel — usa el botón BarTender de la captura.`);
+      } else {
+        await tx.$executeRaw`
+          UPDATE ColaEtiquetaBartender
+             SET ImpresoEn = NULL, Impresora = NULL, SolicitadoEn = NULL, SolicitadoPor = NULL
+           WHERE EtiquetaId = ${etiquetaId}
+        `;
+      }
+      await tx.$executeRaw`
+        INSERT INTO ImpresionLog (EtiquetaId, Motivo, ReimpresionForzada, ImpresoPor)
+        VALUES (${etiquetaId}, ${("Reimpresión: " + motivo).slice(0, 200)}, ${master ? 1 : 0}, ${operador})
+      `;
+    }, { timeout: 60_000 });
+
+    res.json({ ok: true, EtiquetaId: etiquetaId, OrdenId: ordenId, Correlativo: etiqueta.Correlativo, Forzada: Boolean(master) });
+  } catch (err: any) {
+    if (err instanceof ErrorNegocio) { res.status(err.status).json({ error: err.message }); return; }
     res.status(500).json({ error: err.message });
   }
 });

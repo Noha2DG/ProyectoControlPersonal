@@ -11,7 +11,9 @@ import { fmtFechaHoraLarga, fmtDia } from "../utils/fecha.js";
 // piso se lee lo que se tiene enfrente sin saber de qué tipo es.
 const esCorrelativoMaster = (v) => /^E?\d+$/i.test(v.trim());
 
-export default function ConsultarEtiquetaModal({ onCerrar }) {
+// onReimprimir solo lo pasa la pantalla de Impresión (Bodega no imprime): recibe
+// { EtiquetaId, OrdenId, Correlativo } y vuelve a sacar la etiqueta con el MISMO correlativo.
+export default function ConsultarEtiquetaModal({ onCerrar, onReimprimir }) {
   const [valor, setValor] = useState("");
   const [buscando, setBuscando] = useState(false);
   const [resultado, setResultado] = useState(null);   // etiqueta (master)
@@ -191,8 +193,8 @@ export default function ConsultarEtiquetaModal({ onCerrar }) {
                       {resultado.Master.UbicadoEn ? ` · ${fmtFechaHoraLarga(resultado.Master.UbicadoEn)}` : ""}
                     </p>
                     <p className="text-gray-600 mt-1">
-                      Ya es parte del inventario — no se puede anular ni reimprimir. La única corrección
-                      es des-ubicar el pallet desde Bodega Física.
+                      Ya es parte del inventario — no se puede anular. Si se perdió la etiqueta física, sí
+                      se puede reimprimir con el mismo correlativo (no cambia el inventario).
                     </p>
                   </>
                 ) : resultado.YaEscaneado ? (
@@ -240,7 +242,16 @@ export default function ConsultarEtiquetaModal({ onCerrar }) {
                 </div>
               </div>
 
-              <button onClick={buscarOtra} className="text-xs text-blue-600 hover:text-blue-800 underline">Consultar otra</button>
+              <div className="flex items-center justify-between gap-2">
+                <button onClick={buscarOtra} className="text-xs text-blue-600 hover:text-blue-800 underline">Consultar otra</button>
+                {onReimprimir && resultado.Estatus === "Activa" && resultado.Master?.Estatus !== "Salido" && (
+                  <button onClick={() => onReimprimir({ EtiquetaId: resultado.EtiquetaId, OrdenId: resultado.OrdenId, Correlativo: resultado.Correlativo })}
+                    title="Vuelve a sacar esta etiqueta con el mismo correlativo — no crea otro master"
+                    className="px-3 py-1.5 text-xs text-indigo-700 border border-indigo-300 font-semibold rounded-lg hover:bg-indigo-50 transition">
+                    Reimprimir etiqueta perdida
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
