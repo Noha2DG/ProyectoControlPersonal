@@ -72,10 +72,12 @@ function ContenidoHoja({ pallet, totalKg, totalLb, c = false }) {
   const grupos = agruparPorCliente(pallet.Masters);
   const produccion = fechasProduccion(pallet.Masters);
   // Chequeador = quien escaneó las cajas al polín (Masters.IngresadoPor), que no siempre es quien lo
-  // creó o lo cerró. Control de calidad = quien estuvo marcado en QC TÚNEL mientras se armaba (lo
-  // calcula el backend desde Transferencias).
+  // creó o lo cerró. Control de calidad = quien estuvo marcado en el QC de la bodega del polín
+  // mientras se armaba (QC TUNEL, QC EMPAQUE…; lo calcula el backend desde Transferencias).
   const chequeadores = [...new Set(pallet.Masters.map(m => m.IngresadoPor).filter(Boolean))].join(", ");
   const calidad = pallet.ControlCalidad?.length ? pallet.ControlCalidad.join(", ") : "";
+  const areaQc = String(pallet.AreaControlCalidad || "QC TUNEL").replace(/^QC\s+/i, "QC ")
+    .replace(/(?<=QC )(.+)$/, t => t.charAt(0) + t.slice(1).toLowerCase()).replace("Tunel", "Túnel");
   const cerrado = pallet.Estatus === "Cerrado";
 
   const texto = c ? "text-[10.5px]" : "text-sm";
@@ -110,7 +112,7 @@ function ContenidoHoja({ pallet, totalKg, totalLb, c = false }) {
             <Dato c={c} titulo="Chequeador">{chequeadores || "—"}</Dato>
             <Dato c={c} titulo="Control de calidad">
               {calidad || "—"}
-              <span className="font-normal text-slate-500"> · {calidad ? "QC Túnel" : "nadie marcado en QC Túnel"}</span>
+              <span className="font-normal text-slate-500"> · {calidad ? areaQc : `nadie marcado en ${areaQc}`}</span>
             </Dato>
             <Dato c={c} ancho titulo={cerrado ? "Cerrado por" : "Creado por"}>
               {(cerrado ? pallet.CerradoPor : pallet.CreadoPor) || "—"}

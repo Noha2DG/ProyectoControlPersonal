@@ -299,15 +299,24 @@ async function detallePallet(palletId: number) {
       GROUP BY r.RemisionId, r.Folio, r.Tipo, r.Estatus, r.Fecha
       ORDER BY r.Fecha, r.Folio
     `;
-    // Control de calidad del polín: quien estuvo marcado en el área QC TÚNEL (EM) mientras se
-    // armaba — de que se creó a que se cerró (o hasta ahora, si sigue abierto). Se saca de las
-    // Transferencias, no se guarda en el polín: no hay que pedirle a nadie que lo escriba. Traslape
-    // de rangos, nunca igualdad (un marcaje abierto cuenta hasta NOW()). El corte de FechaHora
-    // 2 días antes acota el barrido por idx_fechahora; ningún tramo de marcaje dura tanto.
+    // Control de calidad del polín: quien estuvo marcado en el área QC DE LA BODEGA DEL POLÍN
+    // mientras se armaba — de que se creó a que se cerró (o hasta ahora, si sigue abierto). Cada
+    // área QC tiene su bodega virtual en Areas.BodegaVirtualCodigo (QC TUNEL→TUNEL, QC EMPAQUE→
+    // EMPAQUE_IQF, …); si la bodega no tiene QC propio (BODEGA, REETIQUETADO) se cae a QC TÚNEL (EM),
+    // que era la regla única antes del 4 dic 2026. Se saca de las Transferencias, no se guarda en
+    // el polín: no hay que pedirle a nadie que lo escriba. Traslape de rangos, nunca igualdad (un
+    // marcaje abierto cuenta hasta NOW()). El corte de FechaHora 2 días antes acota el barrido por
+    // idx_fechahora; ningún tramo de marcaje dura tanto.
+    const areaQc: any[] = await prisma.$queryRaw`
+      SELECT Codigo, Nombre FROM Areas
+      WHERE Nombre LIKE 'QC %' AND BodegaVirtualCodigo = ${rows[0].BodegaVirtualCodigo ?? ""}
+      ORDER BY Codigo LIMIT 1
+    `;
+    const qc = areaQc[0] ?? { Codigo: "EM", Nombre: "QC TUNEL" };
     const calidad: any[] = await prisma.$queryRaw`
       SELECT CONCAT_WS(' ', e.PrimerNombre, e.PrimerApellido) AS Nombre, MIN(t.FechaHora) AS Desde
       FROM Pallets p
-      JOIN Transferencias t ON t.CodigoArea = 'EM'
+      JOIN Transferencias t ON t.CodigoArea = ${qc.Codigo}
         AND t.FechaHora >= p.CreadoEn - INTERVAL 2 DAY
         AND t.FechaHora <= COALESCE(p.CerradoEn, NOW())
         AND COALESCE(t.FechaSalida, NOW()) >= p.CreadoEn
@@ -318,7 +327,7 @@ async function detallePallet(palletId: number) {
     `;
     return {
       ...rows[0], PalletId: Number(rows[0].PalletId), CantidadMaster: cantidadMaster,
-      ControlCalidad: calidad.map(c => c.Nombre),
+      ControlCalidad: calidad.map(c => String(c.Nombre).trim()), AreaControlCalidad: qc.Nombre,
       UbicadoPor: ubic[0]?.Usuario ?? null, UbicadoEn: ubic[0]?.Fecha ?? null,
       Remisiones: remisiones.map(r => ({ ...r, Masters: Number(r.Masters) })),
       Masters: masters,
