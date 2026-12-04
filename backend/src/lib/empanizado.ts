@@ -10,9 +10,11 @@
 //
 // Kardex del piso (MovimientoPiso, enlazado con LoteEmpanizadoId):
 //   TOMA_EMPANIZADO  piso EMPANIZADO → lote          (BodegaOrigen = EMPANIZADO)
-//   BAJADO           lote → piso EMPANIZADO          (lo que no se trabajó; se retoma otro día)
+//   BAJADO           lote → piso EMPANIZADO          (lo que no se trabajó; se retoma otro día) o al
+//                                                    piso de otra área (p. ej. reproceso en Destajo)
 //   DESCARTE         lote → nada                     (merma)
-//   PROCESADO        lote → piso TÚNEL               (al cerrar: un renglón por producto y destino)
+//   PROCESADO        lote → piso TÚNEL               (al cerrar: un renglón por producto y destino;
+//                                                    se puede elegir otra bodega con piso)
 // Tipo propio para la toma (no DESTAJO) y LoteProceso vacío: así ningún reporte de Pelado la cuenta.
 //
 // GANANCIA del lote = Kg pesados ÷ (Tomado − Bajado − Descarte) − 1. Es la harina: se MIDE, no hay
@@ -34,6 +36,16 @@ const r2 = (n: number) => Number(Number(n).toFixed(2));
 // guarda 2, así que al pasar a Túnel cada salida puede perder hasta 5 g de redondeo.
 const kgDeG = (g: number) => Math.round(Number(g)) / 1000;
 const enLista = (xs: any[]) => xs.map(() => "?").join(",");
+// Bodega con piso a la que se manda lo bajado o lo cerrado (usuario, 4 dic 2026: a veces la materia
+// prima se va a otra área, p. ej. a Destajo por un reproceso). Sin elegir, la de siempre.
+async function bodegaDestino(tx: any, codigo: any, porDefecto: string) {
+  const c = String(codigo ?? "").trim() || porDefecto;
+  const [b]: any[] = await tx.$queryRawUnsafe(
+    `SELECT Codigo, Nombre FROM BodegaVirtual WHERE Codigo = ? AND Activo = 1 AND LlevaPiso = 1`, c);
+  if (!b) throw new ErrorEmpanizado(400, `La bodega ${c} no existe, no está activa o no lleva piso`);
+  return { Codigo: String(b.Codigo), Nombre: String(b.Nombre) };
+}
+
 const claveLinea = (x: any) =>
   `${x.RemisionId == null || x.RemisionId === "" ? "" : Number(x.RemisionId)}|${x.Lote}|${x.Clase}|${Number(x.Talla)}|${x.FechaLote ?? ""}`;
 
@@ -317,7 +329,7 @@ function validarAjuste(l: any, kg: number, que: string) {
  * tomar otro día.
  */
 export async function bajarAlPiso(tx: any, id: number, a: {
-  kg: number; talla?: number | null; termo?: string | null; motivo?: string | null; fecha: string; operador: string;
+  kg: number; talla?: number | null; termo?: string | null; motivo?: string | null; bodega?: string | null; fecha: string; operador: string;
 }) {
   const l = await cargarLote(tx, id, true);
   exigirAbierto(l);
@@ -329,13 +341,14 @@ export async function bajarAlPiso(tx: any, id: number, a: {
   const talla = Number(a.talla) || l.Talla;
   const [t]: any[] = await tx.$queryRawUnsafe(`SELECT Codigo FROM Tallas WHERE Codigo = ?`, talla);
   if (!t) throw new ErrorEmpanizado(400, "Elija la talla");
+  const bodega = await bodegaDestino(tx, a.bodega, BODEGA_EMPANIZADO);
   await tx.$executeRawUnsafe(`
     INSERT INTO MovimientoPiso (Tipo, FechaProduccion, BodegaDestino, Lote, Clase, Talla, FechaLote,
                                 Peso, UM, PesoKg, Motivo, NumeroTermo, LoteEmpanizadoId, RegistradoPor)
     VALUES ('BAJADO', ?, ?, ?, ?, ?, ?, ?, 'KG', ?, ?, ?, ?, ?)`,
-    a.fecha, BODEGA_EMPANIZADO, l.Lote, l.Clase, talla, l.FechaLote, kg, kg,
+    a.fecha, bodega.Codigo, l.Lote, l.Clase, talla, l.FechaLote, kg, kg,
     String(a.motivo ?? "").trim().slice(0, 200) || "Sobrante", termo, id, a.operador);
-  return { ok: true };
+  return { ok: true, Bodega: bodega.Nombre };
 }
 
 export async function registrarDescarte(tx: any, id: number, a: { kg: number; motivo?: string | null; fecha: string; operador: string }) {
@@ -369,7 +382,7 @@ async function sigueAlPiso(tx: any, bodega: string, llave: any, kg: number) {
 export async function deshacerMovimiento(tx: any, movimientoId: number) {
   const [m]: any[] = await tx.$queryRawUnsafe(`
     SELECT MovimientoId, Tipo, RemisionId, Lote, Clase, Talla, DATE_FORMAT(FechaLote, '%Y-%m-%d') AS FechaLote,
-           PesoKg, LoteEmpanizadoId FROM MovimientoPiso WHERE MovimientoId = ? FOR UPDATE`, movimientoId);
+           PesoKg, LoteEmpanizadoId, BodegaDestino FROM MovimientoPiso WHERE MovimientoId = ? FOR UPDATE`, movimientoId);
   if (!m || m.LoteEmpanizadoId == null || !["TOMA_EMPANIZADO", "BAJADO", "DESCARTE"].includes(String(m.Tipo))) {
     throw new ErrorEmpanizado(404, "Ese movimiento no existe o no es de Empanizado");
   }
@@ -395,8 +408,8 @@ export async function deshacerMovimiento(tx: any, movimientoId: number) {
     }
     return { ok: true, LoteBorrado: false };
   }
-  if (m.Tipo === "BAJADO" && !(await sigueAlPiso(tx, BODEGA_EMPANIZADO, m, kg))) {
-    throw new ErrorEmpanizado(400, "Lo bajado ya se volvió a tomar del piso: deshaga primero esa toma.");
+  if (m.Tipo === "BAJADO" && !(await sigueAlPiso(tx, String(m.BodegaDestino ?? BODEGA_EMPANIZADO), m, kg))) {
+    throw new ErrorEmpanizado(400, "Lo bajado ya se tomó de ese piso: deshaga primero esa toma.");
   }
   await tx.$executeRawUnsafe(`DELETE FROM MovimientoPiso WHERE MovimientoId = ?`, movimientoId);
   return { ok: true };
@@ -408,15 +421,13 @@ export async function deshacerMovimiento(tx: any, movimientoId: number) {
  * (exportación / venta local), con el mismo código de lote y la clase del producto. Desde ese
  * momento la báscula ya no acepta bandejas para este lote.
  */
-export async function cerrarLote(tx: any, id: number, fecha: string, operador: string) {
+export async function cerrarLote(tx: any, id: number, fecha: string, operador: string, bodega?: string | null) {
   const l = await cargarLote(tx, id, true);
   if (l.Estado === "Cerrado") return { ok: true, YaCerrado: true, Trasladado: [] as any[] };
   if (!(l.Pesado > 0)) {
     throw new ErrorEmpanizado(400, `El lote ${l.Lote} no tiene bandejas pesadas. Si no se va a trabajar, devuelva lo tomado al piso.`);
   }
-  const [tunel]: any[] = await tx.$queryRawUnsafe(
-    `SELECT Codigo, Nombre FROM BodegaVirtual WHERE Codigo = ? AND Activo = 1 AND LlevaPiso = 1`, DESTINO_CIERRE);
-  if (!tunel) throw new ErrorEmpanizado(400, "La bodega Túnel no está activa: no hay a dónde trasladar");
+  const tunel = await bodegaDestino(tx, bodega, DESTINO_CIERRE);
 
   const grupos: any[] = await tx.$queryRawUnsafe(`
     SELECT ClaseSalida, Talla, Destino, SUM(PesoNetoG) AS PesoG, COUNT(*) AS Bandejas
@@ -431,7 +442,7 @@ export async function cerrarLote(tx: any, id: number, fecha: string, operador: s
       INSERT INTO MovimientoPiso (Tipo, FechaProduccion, BodegaDestino, Lote, Clase, Talla, FechaLote,
                                   Peso, UM, PesoKg, Motivo, LoteEmpanizadoId, RegistradoPor)
       VALUES ('PROCESADO', ?, ?, ?, ?, ?, ?, ?, 'KG', ?, ?, ?, ?)`,
-      fecha, DESTINO_CIERRE, l.Lote, g.ClaseSalida, Number(g.Talla), l.FechaLote, kg, kg,
+      fecha, tunel.Codigo, l.Lote, g.ClaseSalida, Number(g.Talla), l.FechaLote, kg, kg,
       `Empanizado · ${DESTINOS_PESADA[destino] ?? destino} · ${Number(g.Bandejas)} bandejas`, id, operador);
     trasladado.push({ Clase: String(g.ClaseSalida), Talla: Number(g.Talla), Destino: destino, Kg: kg, Bandejas: Number(g.Bandejas) });
   }
@@ -457,7 +468,7 @@ export async function reabrirLote(tx: any, id: number) {
   }
   for (const { m, kg } of porLinea.values()) {
     if (!(await sigueAlPiso(tx, String(m.BodegaDestino), m, kg))) {
-      throw new ErrorEmpanizado(400, `Túnel ya usó ${m.Lote} ${m.Clase}: no se puede reabrir el lote.`);
+      throw new ErrorEmpanizado(400, `${m.BodegaDestino} ya usó ${m.Lote} ${m.Clase}: no se puede reabrir el lote.`);
     }
   }
   try {

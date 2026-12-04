@@ -22,7 +22,26 @@ const kg = (n, d = 2) => (n == null ? "—" : Number(n).toLocaleString("es-GT", 
 const pct = (n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${Number(n).toLocaleString("es-GT", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
 const titulo = s => String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|\s)\p{L}/gu, c => c.toUpperCase());
 const DESTINO = { EXPORTACION: { txt: "Exportación", cls: "bg-blue-100 text-blue-800" }, LOCAL: { txt: "Venta local", cls: "bg-orange-100 text-orange-800" } };
-const TIPO_MOV = { TOMA_EMPANIZADO: "Tomado del piso", BAJADO: "Bajado al piso", DESCARTE: "Descarte", PROCESADO: "Trasladado a Túnel" };
+const TIPO_MOV = { TOMA_EMPANIZADO: "Tomado del piso", BAJADO: "Bajado al piso", DESCARTE: "Descarte", PROCESADO: "Trasladado al cerrar" };
+
+// Bodegas con piso a las que se puede mandar lo bajado o lo cerrado (usuario, 4 dic 2026: a veces la
+// materia prima se va a otra área, p. ej. a Destajo por un reproceso). Sin elegir, la de siempre.
+function useBodegasPiso() {
+  const [bodegas, setBodegas] = useState([]);
+  useEffect(() => {
+    fetch("/api/bodegas", { headers: authHeader() }).then(r => r.json())
+      .then(d => { if (Array.isArray(d)) setBodegas(d.filter(b => b.Activo && b.LlevaPiso)); }).catch(() => {});
+  }, []);
+  return bodegas;
+}
+function SelectBodega({ value, onChange, bodegas, porDefecto }) {
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} className={inputCls + " mt-1"}>
+      {!bodegas.some(b => b.Codigo === porDefecto) && <option value={porDefecto}>{porDefecto}</option>}
+      {bodegas.map(b => <option key={b.Codigo} value={b.Codigo}>{b.Nombre}{b.Codigo === porDefecto ? " (la de siempre)" : ""}</option>)}
+    </select>
+  );
+}
 const inputCls = "w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400";
 
 async function pedir(url, opciones = {}) {
@@ -301,6 +320,7 @@ function Lotes({ estado, onCuenta }) {
   const [error, setError] = useState("");
   const [ok, setOk] = useState("");
   const [ajuste, setAjuste] = useState(null);   // { lote, tipo: "bajar" | "descarte" }
+  const [porCerrar, setPorCerrar] = useState(null); // lote a cerrar (elige bodega destino)
   const [detalle, setDetalle] = useState(null); // LoteEmpanizadoId
 
   const cargar = useCallback(() => {
@@ -315,15 +335,9 @@ function Lotes({ estado, onCuenta }) {
     return () => clearInterval(id);
   }, [abiertos, cargar]);
 
-  const cerrar = async (l) => {
-    const resumen = l.Salidas.map(s => `  ${s.ClaseSalida} ${s.DescripcionTalla ?? s.Talla} ${DESTINO[s.Destino]?.txt ?? s.Destino}: ${kg(s.Kg)} kg`).join("\n");
-    if (!confirm(`Cerrar ${l.Lote} y trasladar a TÚNEL ${kg(l.Pesado)} kg:\n${resumen}\n\nDespués la báscula ya no acepta bandejas de este lote.`)) return;
-    setError(""); setOk("");
-    try { await pedir(`${API}/lotes/${l.LoteEmpanizadoId}/cerrar`, { method: "POST" }); setOk(`${l.Lote} cerrado: ${kg(l.Pesado)} kg pasaron a Túnel.`); cargar(); }
-    catch (e) { setError(e.message); }
-  };
+  const cerrado = (l, r) => { setPorCerrar(null); setError(""); setOk(`${l.Lote} cerrado: ${kg(l.Pesado)} kg pasaron a ${r?.Destino ?? "Túnel"}.`); cargar(); };
   const reabrir = async (l) => {
-    if (!confirm(`Reabrir ${l.Lote}? Lo trasladado a Túnel se saca de su piso.`)) return;
+    if (!confirm(`Reabrir ${l.Lote}? Lo trasladado al cerrarlo se saca de ese piso.`)) return;
     setError(""); setOk("");
     try { await pedir(`${API}/lotes/${l.LoteEmpanizadoId}/reabrir`, { method: "POST" }); setOk(`${l.Lote} reabierto.`); cargar(); }
     catch (e) { setError(e.message); }
@@ -351,11 +365,12 @@ function Lotes({ estado, onCuenta }) {
             {lotes.map(l => (
               <TarjetaLote key={l.LoteEmpanizadoId} l={l} puedeEditar={puedeEditar}
                 onDetalle={() => setDetalle(l.LoteEmpanizadoId)} onAjuste={tipo => setAjuste({ lote: l, tipo })}
-                onCerrar={() => cerrar(l)} onReabrir={() => reabrir(l)} />
+                onCerrar={() => setPorCerrar(l)} onReabrir={() => reabrir(l)} />
             ))}
           </div>
         )}
       {ajuste && <AjusteModal {...ajuste} onClose={() => setAjuste(null)} onListo={() => { setAjuste(null); cargar(); }} />}
+      {porCerrar && <CerrarModal lote={porCerrar} onClose={() => setPorCerrar(null)} onListo={r => cerrado(porCerrar, r)} />}
       {detalle && <DetalleModal id={detalle} puedeEditar={puedeEditar} onClose={() => { setDetalle(null); cargar(); }} />}
     </div>
   );
@@ -403,7 +418,7 @@ function TarjetaLote({ l, puedeEditar, onDetalle, onAjuste, onCerrar, onReabrir 
           <button disabled={queda <= 0} onClick={() => onAjuste("bajar")} className="px-4 py-2 rounded-lg bg-slate-100 text-sm hover:bg-slate-200 disabled:opacity-40">↩ Bajar al piso</button>
           <button disabled={queda <= 0} onClick={() => onAjuste("descarte")} className="px-4 py-2 rounded-lg bg-slate-100 text-sm hover:bg-slate-200 disabled:opacity-40">Descarte</button>
           <button onClick={onCerrar} disabled={!(l.Pesado > 0)} title={l.Pesado > 0 ? "" : "Sin bandejas pesadas"}
-            className="ml-auto px-5 py-2 rounded-lg bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900 disabled:opacity-40">Cerrar lote → TÚNEL</button>
+            className="ml-auto px-5 py-2 rounded-lg bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900 disabled:opacity-40">Cerrar lote →</button>
         </>}
         {puedeEditar && !abierto && <button onClick={onReabrir} className="ml-auto px-4 py-2 rounded-lg border border-gray-300 text-sm hover:bg-gray-50">Reabrir</button>}
       </div>
@@ -420,10 +435,49 @@ const Cifra = ({ t, v, fuerte, verde, rojo }) => (
 
 // Bajar al piso: kilos, talla y el termo en que queda; regresa al piso de Empanizado (usuario, 23 nov
 // 2026, igual que en Pelado). Descarte: kilos y motivo, no regresa al piso.
+// Cerrar el lote: lo pesado pasa al piso de la bodega elegida; Túnel es la de siempre (usuario, 4 dic 2026).
+function CerrarModal({ lote: l, onClose, onListo }) {
+  const bodegas = useBodegasPiso();
+  const [bodega, setBodega] = useState("TUNEL");
+  const [error, setError] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const nombre = bodegas.find(b => b.Codigo === bodega)?.Nombre ?? bodega;
+  const enviar = async e => {
+    e.preventDefault(); setError(""); setGuardando(true);
+    try { onListo(await pedir(`${API}/lotes/${l.LoteEmpanizadoId}/cerrar`, { method: "POST", body: JSON.stringify({ Bodega: bodega }) })); }
+    catch (err) { setError(err.message); } finally { setGuardando(false); }
+  };
+  return (
+    <Modal titulo={`Cerrar ${l.Lote}`} onClose={onClose}>
+      <form onSubmit={enviar} className="space-y-4">
+        <label className="block text-xs text-gray-500">Trasladar a
+          <SelectBodega value={bodega} onChange={setBodega} bodegas={bodegas} porDefecto="TUNEL" />
+        </label>
+        <div className="rounded-lg bg-slate-50 p-3 text-sm">
+          <div className="font-semibold mb-1">{kg(l.Pesado)} kg pasan al piso de {nombre}:</div>
+          <ul className="text-gray-600 space-y-0.5">
+            {l.Salidas.map((s, i) => <li key={i}>{s.ClaseSalida} {s.DescripcionTalla ?? s.Talla} · {DESTINO[s.Destino]?.txt ?? s.Destino}: <b>{kg(s.Kg)} kg</b></li>)}
+          </ul>
+        </div>
+        <p className="text-xs text-gray-500">Después la báscula ya no acepta bandejas de este lote.</p>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <div className="flex justify-end gap-3">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg">Cancelar</button>
+          <button type="submit" disabled={guardando} className="px-5 py-2 text-sm bg-slate-800 text-white font-semibold rounded-lg hover:bg-slate-900 disabled:opacity-50">
+            {guardando ? "Cerrando…" : `Cerrar → ${nombre}`}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function AjusteModal({ lote, tipo, onClose, onListo }) {
   const bajar = tipo === "bajar";
   const queda = lote.Tomado - lote.Bajado - lote.Descarte;
-  const [form, setForm] = useState({ Kg: "", Termo: "", Talla: String(lote.Talla ?? ""), Motivo: bajar ? "Sobrante" : "" });
+  const [form, setForm] = useState({ Kg: "", Termo: "", Talla: String(lote.Talla ?? ""), Motivo: bajar ? "Sobrante" : "", Bodega: "EMPANIZADO" });
+  const bodegas = useBodegasPiso();
+  const otraArea = form.Bodega !== "EMPANIZADO";
   const [tallas, setTallas] = useState([]);
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
@@ -435,7 +489,7 @@ function AjusteModal({ lote, tipo, onClose, onListo }) {
     e.preventDefault(); setError(""); setGuardando(true);
     try {
       await pedir(`${API}/lotes/${lote.LoteEmpanizadoId}/${bajar ? "bajar" : "descarte"}`, { method: "POST", body: JSON.stringify(
-        bajar ? { Kg: Number(form.Kg), Termo: form.Termo.trim(), Talla: Number(form.Talla), Motivo: form.Motivo } : { Kg: Number(form.Kg), Motivo: form.Motivo }) });
+        bajar ? { Kg: Number(form.Kg), Termo: form.Termo.trim(), Talla: Number(form.Talla), Motivo: form.Motivo, Bodega: form.Bodega } : { Kg: Number(form.Kg), Motivo: form.Motivo }) });
       onListo();
     } catch (err) { setError(err.message); } finally { setGuardando(false); }
   };
@@ -443,9 +497,14 @@ function AjusteModal({ lote, tipo, onClose, onListo }) {
     <Modal titulo={`${bajar ? "Bajar al piso" : "Descarte"} · ${lote.Lote}`} onClose={onClose}>
       <form onSubmit={enviar} className="space-y-4">
         <p className="text-sm text-gray-600">
-          {bajar ? "Lo que no se trabajó regresa al piso de Empanizado, en el termo que indique, y se vuelve a tomar otro día desde Al piso." : "Merma: no regresa al piso."}
+          {bajar ? (otraArea ? "Lo que no se trabajó pasa al piso de la bodega elegida (otra área), en el termo que indique; allá lo toman de su piso." : "Lo que no se trabajó regresa al piso de Empanizado, en el termo que indique, y se vuelve a tomar otro día desde Al piso.") : "Merma: no regresa al piso."}
           {" "}Quedan <b>{kg(queda)} kg</b> de lo tomado.
         </p>
+        {bajar && (
+          <label className="block text-xs text-gray-500">Bodega destino
+            <SelectBodega value={form.Bodega} onChange={v => setForm(f => ({ ...f, Bodega: v, Motivo: v !== "EMPANIZADO" && f.Motivo === "Sobrante" ? "Reproceso" : v === "EMPANIZADO" && f.Motivo === "Reproceso" ? "Sobrante" : f.Motivo }))} bodegas={bodegas} porDefecto="EMPANIZADO" />
+          </label>
+        )}
         {bajar ? (
           <div className="grid grid-cols-3 gap-3">
             <label className="text-xs text-gray-500"># Termo *<input required autoFocus maxLength={20} value={form.Termo} onChange={set("Termo")} className={inputCls + " mt-1 font-mono"} /></label>
@@ -466,7 +525,7 @@ function AjusteModal({ lote, tipo, onClose, onListo }) {
         <div className="flex justify-end gap-3">
           <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg">Cancelar</button>
           <button type="submit" disabled={guardando} className="px-5 py-2 text-sm bg-amber-500 text-white font-semibold rounded-lg hover:bg-amber-600 disabled:opacity-50">
-            {guardando ? "Guardando…" : bajar ? "Bajar al piso" : "Registrar descarte"}
+            {guardando ? "Guardando…" : bajar ? (otraArea ? `Mandar a ${bodegas.find(b => b.Codigo === form.Bodega)?.Nombre ?? form.Bodega}` : "Bajar al piso") : "Registrar descarte"}
           </button>
         </div>
       </form>

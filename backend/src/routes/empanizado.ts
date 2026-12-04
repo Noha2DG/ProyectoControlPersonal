@@ -63,12 +63,12 @@ router.get("/lotes/:id", requirePerm("empanizado", "ver"), async (req: AuthReque
   try { res.json(await detalleLote(prisma, Number(req.params.id))); } catch (err) { responder(res, err); }
 });
 
-// POST /api/empanizado/lotes/:id/bajar { Kg, Talla, Termo, Motivo } — lo que no se trabajó vuelve al
-// piso de Empanizado, en el termo indicado.
+// POST /api/empanizado/lotes/:id/bajar { Kg, Talla, Termo, Motivo, Bodega? } — lo que no se trabajó
+// vuelve al piso de Empanizado (u otra bodega con piso, p. ej. reproceso), en el termo indicado.
 router.post("/lotes/:id/bajar", requirePerm("empanizado", "editar"), async (req: AuthRequest, res: Response) => {
   try {
     res.json(await prisma.$transaction(tx => bajarAlPiso(tx, Number(req.params.id),
-      { kg: req.body?.Kg, talla: req.body?.Talla, termo: req.body?.Termo, motivo: req.body?.Motivo, fecha: hoyGT(), operador: usuarioDe(req) }), OPCIONES_TX));
+      { kg: req.body?.Kg, talla: req.body?.Talla, termo: req.body?.Termo, motivo: req.body?.Motivo, bodega: req.body?.Bodega, fecha: hoyGT(), operador: usuarioDe(req) }), OPCIONES_TX));
   } catch (err) { responder(res, err); }
 });
 
@@ -86,9 +86,9 @@ router.delete("/movimientos/:id", requirePerm("empanizado", "editar"), async (re
   catch (err) { responder(res, err); }
 });
 
-// POST /api/empanizado/lotes/:id/cerrar — lo pesado pasa al piso de Túnel.
+// POST /api/empanizado/lotes/:id/cerrar { Bodega? } — lo pesado pasa al piso de Túnel u otra bodega con piso.
 router.post("/lotes/:id/cerrar", requirePerm("empanizado", "editar"), async (req: AuthRequest, res: Response) => {
-  try { res.json(await prisma.$transaction(tx => cerrarLote(tx, Number(req.params.id), hoyGT(), usuarioDe(req)), OPCIONES_TX)); }
+  try { res.json(await prisma.$transaction(tx => cerrarLote(tx, Number(req.params.id), hoyGT(), usuarioDe(req), req.body?.Bodega), OPCIONES_TX)); }
   catch (err) { responder(res, err); }
 });
 
