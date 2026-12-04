@@ -14,6 +14,9 @@ import { agruparLineasRemision } from "./HojaRemisionModal.jsx";
 //     remisión separa solo por pedido aquí se suma (ver filasCertificado). Total = Total Lb.
 //   · Fecha de producción = la del lote en su orden de etiquetado; vencimiento = 2 años después.
 // Mismo patrón de impresión que HojaRemisionModal: vista previa en el modal y copia en #print-root.
+// Carta nueva (usuario, 4 dic 2026): Talla en su propia columna, un renglón por producto + talla +
+// presentación con sus lotes uno debajo del otro (lote, producción, vencimiento y libras alineados),
+// "Cola Shell On", el segundo párrafo completo y sin fila de total.
 
 // Quién recibe y quién firma: fijos, como en la plantilla de Word. Si cambia la gerencia, es aquí.
 // Clientes que lo piden (Clientes.Codigo → a quién va dirigido). WALMART se agregó el 4 dic 2026.
@@ -33,31 +36,35 @@ const libras = v => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
 // cáscara es "Shell On". El asterisco de los procesos internos no va al papel.
 function nombreProducto(proceso) {
   const p = String(proceso ?? "").replace(/\s*\*\s*$/, "").trim();
-  if (/^COLA$/i.test(p)) return "Shell On";
-  return p.replace(/P&D/g, "Pelado y Desvenado");
+  if (/^COLA$/i.test(p)) return "Cola Shell On";
+  // Guion que no se corta: "T-OFF" partido en "T-" / "OFF" se lee mal en la celda.
+  return p.replace(/P&D/g, "Pelado y Desvenado").replace(/-/g, "‑");
 }
 
-// Parte de los renglones de la remisión impresa (mismo orden) y junta los que solo se distinguen
-// por el pedido: mismo producto, talla, presentación, lote y fecha de producción van en UN renglón
-// con sus libras sumadas (corrección del usuario, 18 nov 2026: en VL-0120 el 61/70 del G546Q009
-// sale 580 + 220 = 800). El total sigue siendo el Total Lb de la remisión.
+// Parte de los renglones de la remisión impresa (mismo orden). Un renglón por producto + talla +
+// presentación; dentro, un lote por línea. Lo que la remisión separa solo por pedido se suma: mismo
+// lote y fecha de producción van juntos (corrección del usuario, 18 nov 2026: en VL-0120 el 61/70 del
+// G546Q009 sale 580 + 220 = 800). La suma de todo sigue siendo el Total Lb de la remisión.
 function filasCertificado(remision) {
   const filas = new Map();
   for (const g of agruparLineasRemision(remision)) {
-    const k = `${g.DescripcionProceso}|${g.DescripcionTalla}|${g.PesoLbCaja}|${g.Lote}|${g.FechaProduccion ?? ""}`;
+    const k = `${g.DescripcionProceso}|${g.DescripcionTalla}|${g.PesoLbCaja}`;
     if (!filas.has(k)) filas.set(k, {
       k, Producto: nombreProducto(g.DescripcionProceso), Talla: g.DescripcionTalla,
-      Caja: g.PesoLbCaja, Lote: g.Lote, Produccion: g.FechaProduccion, Libras: 0,
+      Caja: g.PesoLbCaja, lotes: new Map(),
     });
-    filas.get(k).Libras += g.Lb;
+    const lotes = filas.get(k).lotes, kl = `${g.Lote}|${g.FechaProduccion ?? ""}`;
+    if (!lotes.has(kl)) lotes.set(kl, { Lote: g.Lote, Produccion: g.FechaProduccion, Libras: 0 });
+    lotes.get(kl).Libras += g.Lb;
   }
-  return [...filas.values()];
+  return [...filas.values()].map(f => ({ ...f, lotes: [...f.lotes.values()] }));
 }
 
 export function Certificado({ remision }) {
   const filas = filasCertificado(remision);
-  const total = filas.reduce((t, f) => t + f.Libras, 0);
   const td = { border: "1px solid #111", padding: "4px 8px", textAlign: "center", verticalAlign: "middle" };
+  // Un lote por línea dentro de la celda: lote, fechas y libras quedan alineados entre columnas.
+  const porLote = (f, valor) => f.lotes.map((l, i) => <div key={i}>{valor(l)}</div>);
   return (
     <div style={{ fontFamily: "Arial, Helvetica, sans-serif", color: "#111", fontSize: "14px", lineHeight: 1.35 }}>
       <img src={logo} alt="Pacific Gold" style={{ height: "78px" }} />
@@ -73,40 +80,37 @@ export function Certificado({ remision }) {
         estándares de inocuidad, por lo que se garantiza, que es apto para el consumo humano y no representan riesgo a
         la salud del consumidor.
       </p>
-      <p style={{ textIndent: "48px", marginTop: "10px" }}>
-        Se garantiza que fueron verificados antes y durante su producción y/o almacenaje
+      <p style={{ textIndent: "48px", textAlign: "justify", marginTop: "10px" }}>
+        Se garantiza que fueron verificados antes y durante su producción y/o almacenaje y cumple con parámetros de
+        calidad establecidos en ficha técnica del cliente.
       </p>
 
       <table style={{ borderCollapse: "collapse", width: "100%", marginTop: "10px", fontSize: "13px" }}>
         <thead>
           <tr>
-            <th style={{ ...td, fontWeight: 400, width: "34%" }}>Producto</th>
-            <th style={{ ...td, fontWeight: 400 }}>No. Lote</th>
-            <th style={{ ...td, fontWeight: 400 }}>Fecha de Producción</th>
-            <th style={{ ...td, fontWeight: 400 }}>Fecha de Vencimiento</th>
-            <th style={{ ...td, fontWeight: 400 }}>Libras</th>
+            <th style={{ ...td, width: "24%" }}>Producto</th>
+            <th style={{ ...td, width: "9%" }}>Talla</th>
+            <th style={td}>No. Lote</th>
+            <th style={td}>Fecha de Producción</th>
+            <th style={td}>Fecha de Vencimiento</th>
+            <th style={td}>Libras</th>
           </tr>
         </thead>
         <tbody>
           {filas.map(f => (
             <tr key={f.k}>
               <td style={td}>
-                {f.Producto}<br />
-                {f.Talla}{f.Caja ? ` (${libras(f.Caja)} ${f.Caja === 1 ? "Libra" : "Libras"})` : ""}
+                {f.Producto}{f.Caja ? ` (${libras(f.Caja)} ${f.Caja === 1 ? "Libra" : "Libras"})` : ""}
               </td>
-              <td style={td}>{f.Lote}</td>
-              <td style={td}>{f.Produccion ? dma(f.Produccion) : "—"}</td>
-              <td style={td}>{f.Produccion ? dma(masAnos(f.Produccion, ANOS_VIDA_UTIL)) : "—"}</td>
-              <td style={td}>{libras(f.Libras)}</td>
+              <td style={td}>{f.Talla}</td>
+              {/* Sin cortar el lote: partido en dos líneas se desalinea de sus fechas y libras. */}
+              <td style={{ ...td, whiteSpace: "nowrap" }}>{porLote(f, l => l.Lote)}</td>
+              <td style={td}>{porLote(f, l => (l.Produccion ? dma(l.Produccion) : "—"))}</td>
+              <td style={td}>{porLote(f, l => (l.Produccion ? dma(masAnos(l.Produccion, ANOS_VIDA_UTIL)) : "—"))}</td>
+              <td style={td}>{porLote(f, l => libras(l.Libras))}</td>
             </tr>
           ))}
         </tbody>
-        <tfoot>
-          <tr>
-            <td colSpan={4} style={{ ...td, textAlign: "right", fontWeight: 700 }}>Total</td>
-            <td style={{ ...td, fontWeight: 700 }}>{libras(total)}</td>
-          </tr>
-        </tfoot>
       </table>
 
       <p style={{ marginTop: "40px", fontWeight: 700 }}>
