@@ -33,6 +33,9 @@ export default function EtiquetadoPage() {
   // Líneas que ya cumplen el 100 %: mismo criterio que la pestaña Avance de Pedidos (en bodega +
   // cargado al cliente, GET /cuadre). Se pintan de verde en la lista (usuario, 27 nov 2026).
   const [completas, setCompletas] = useState(() => new Set());
+  // La fila de ese mismo cuadre por DetalleId: el resumen de la línea muestra lo que Avance de
+  // Pedidos (en bodega + cargado al cliente), no solo lo que sigue en bodega (usuario, 4 dic 2026).
+  const [cuadre, setCuadre] = useState(() => new Map());
   const [detalleSel, setDetalleSel] = useState(null);
 
   const [clases, setClases] = useState([]);
@@ -114,6 +117,7 @@ export default function EtiquetadoPage() {
     setResumen(null);
     setCapturas([]);
     setCompletas(new Set());
+    setCuadre(new Map());
     const res = await fetch(`/api/detalle-pedido?pedido=${encodeURIComponent(p.CodigoPedido)}`, { headers: authHeader() });
     const data = await res.json();
     if (Array.isArray(data)) setDetalles(data);
@@ -127,6 +131,7 @@ export default function EtiquetadoPage() {
       const filas = await r.json();
       if (!Array.isArray(filas)) return;
       setCompletas(new Set(filas.filter(f => f.ObjetivoMaster !== null && f.FaltanMaster === 0).map(f => f.DetalleId)));
+      setCuadre(new Map(filas.map(f => [f.DetalleId, f])));
     } catch { /* sin color */ }
   };
 
@@ -357,12 +362,18 @@ export default function EtiquetadoPage() {
                 </div>
               )}
               {resumen && resumen.Objetivo != null && (() => {
-                // Este resumen muestra lo que hay escaneado DENTRO de bodega, igual que la pestaña
-                // Avance de Pedidos: ni lo declarado ni lo que ya salió (despachos y traslados). Es solo
+                // Mismo cálculo que la pestaña Avance de Pedidos (GET /cuadre, 4 dic 2026): avance =
+                // en bodega + cargado al cliente (remisión borrador o confirmada), así lo despachado
+                // sigue contando como producido. Los traslados internos no cuentan. Es solo
                 // visualización: el candado que bloquea declarar de más compara lo escaneado en las otras
-                // capturas, contando lo despachado (ver calcularResumen en ordenEtiquetado.ts).
-                const pendienteEscaneado = resumen.Objetivo - resumen.EnBodega;
-                const pct = resumen.EnBodega / Math.max(1, resumen.Objetivo);
+                // capturas, contando lo despachado (ver calcularResumen en ordenEtiquetado.ts). Si el
+                // cuadre aún no llega, se ve solo lo de bodega, como antes.
+                const fila = cuadre.get(detalleSel.DetalleId);
+                const objetivo = fila?.ObjetivoMaster ?? resumen.Objetivo;
+                const enBodega = fila ? fila.EnBodegaMaster : resumen.EnBodega;
+                const cargado = fila ? fila.CargadoMaster : 0;
+                const pendienteEscaneado = objetivo - enBodega - cargado;
+                const pct = (enBodega + cargado) / Math.max(1, objetivo);
                 // Desde el 85 % la barra va en verde con el aviso de que la línea está por completarse,
                 // el mismo umbral que la pestaña Avance de Pedidos (UMBRAL_AVISO_AVANCE).
                 const aviso = pct >= AVISO_AVANCE;
@@ -371,9 +382,10 @@ export default function EtiquetadoPage() {
                 return (
                   <>
                     <div className="flex items-center gap-4 text-sm">
-                      <span><span className="font-semibold text-gray-800">{resumen.Objetivo}</span> <span className="text-gray-400">pedido</span></span>
-                      <span title="Master escaneados que siguen en bodega; lo que ya salió no cuenta"><span className="font-semibold text-blue-700">{resumen.EnBodega}</span> <span className="text-gray-400">en bodega</span></span>
-                      <span><span className={`font-semibold ${pendienteEscaneado <= 0 ? "text-green-600" : "text-orange-600"}`}>{pendienteEscaneado}</span> <span className="text-gray-400">pendientes</span></span>
+                      <span><span className="font-semibold text-gray-800">{objetivo}</span> <span className="text-gray-400">pedido</span></span>
+                      <span title="Master escaneados que siguen en bodega"><span className="font-semibold text-blue-700">{enBodega}</span> <span className="text-gray-400">en bodega</span></span>
+                      <span title="Master ya cargados al cliente (remisión en borrador o confirmada)"><span className="font-semibold text-indigo-600">{cargado}</span> <span className="text-gray-400">cargados</span></span>
+                      <span title="Pedido − en bodega − cargados"><span className={`font-semibold ${pendienteEscaneado <= 0 ? "text-green-600" : "text-orange-600"}`}>{Math.max(0, pendienteEscaneado)}</span> <span className="text-gray-400">faltan</span></span>
                       <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
                         <div className={`h-full transition-colors ${colorBarra}`} style={{ width: `${Math.min(100, pct * 100)}%` }} />
                       </div>
@@ -382,7 +394,7 @@ export default function EtiquetadoPage() {
                     {aviso && (
                       <div className="mt-3 rounded-lg bg-green-100 border border-green-300 px-3 py-2 text-sm font-semibold text-green-800">
                         {pendienteEscaneado <= 0
-                          ? "Esta línea ya está completa en bodega."
+                          ? "Esta línea ya está completa (en bodega + cargado)."
                           : `Esta línea ya lleva el ${pctTexto} %: está por llegar a su totalidad. Faltan ${pendienteEscaneado} master.`}
                       </div>
                     )}
