@@ -5,7 +5,7 @@ import { authHeader, usePuede, useAuth } from "../context/AuthContext.jsx";
 import { useColWidths, useOrden, ordenarFilas, Th, Colgroup } from "../components/ResizableTh.jsx";
 import AvisoModal from "../components/AvisoModal.jsx";
 import HojaRemisionModal from "../components/HojaRemisionModal.jsx";
-import CertificadoCalidadModal, { CLIENTE_CERTIFICADO } from "../components/CertificadoCalidadModal.jsx";
+import CertificadoCalidadModal, { llevaCertificado } from "../components/CertificadoCalidadModal.jsx";
 import ModalEscaneo from "../components/ModalEscaneo.jsx";
 import PisoDeRemision from "../components/PisoDeRemision.jsx";
 import ResumenCarga, { textoDeLinea } from "../components/ResumenCarga.jsx";
@@ -898,8 +898,8 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
               </button>
             )}
             {/* Certificado de calidad: solo cuando la salida ya se confirmó (lo que va en él es lo que
-                salió) y solo para SUMINISTROS, que es quien lo pide (decisión del usuario, 18 nov 2026). */}
-            {remision?.Estatus === "Confirmada" && Number(remision.CodigoCliente) === CLIENTE_CERTIFICADO && puedeImprimir && (
+                salió) y solo para los clientes que lo piden: SUMINISTROS (18 nov 2026) y WALMART (4 dic 2026). */}
+            {remision?.Estatus === "Confirmada" && llevaCertificado(remision.CodigoCliente) && puedeImprimir && (
               <button onClick={() => setMostrarCertificado(true)}
                 className="px-4 py-2 rounded-lg text-sm font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition">
                 Certificado de calidad

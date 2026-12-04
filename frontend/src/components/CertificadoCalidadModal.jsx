@@ -16,8 +16,9 @@ import { agruparLineasRemision } from "./HojaRemisionModal.jsx";
 // Mismo patrón de impresión que HojaRemisionModal: vista previa en el modal y copia en #print-root.
 
 // Quién recibe y quién firma: fijos, como en la plantilla de Word. Si cambia la gerencia, es aquí.
-export const CLIENTE_CERTIFICADO = 52; // SUMINISTROS (Clientes.Codigo)
-const DESTINATARIO = "SUMINISTROS Y ALIMENTOS";
+// Clientes que lo piden (Clientes.Codigo → a quién va dirigido). WALMART se agregó el 4 dic 2026.
+const DESTINATARIOS = { 52: "SUMINISTROS Y ALIMENTOS", 51: "WALMART" };
+export const llevaCertificado = codigoCliente => Number(codigoCliente) in DESTINATARIOS;
 const FIRMA = ["ING. Mercedes Castillo", "Gerente de Planta", "ORO DE PACÍFICO, S. A"];
 const ANOS_VIDA_UTIL = 2;
 
@@ -66,7 +67,7 @@ export function Certificado({ remision }) {
         <div style={{ fontWeight: 700 }}>CERTIFICADO DE CALIDAD {remision.Folio}</div>
       </div>
 
-      <p style={{ marginTop: "22px", fontWeight: 400 }}>Estimados señores {DESTINATARIO}:</p>
+      <p style={{ marginTop: "22px", fontWeight: 400 }}>Estimados señores {DESTINATARIOS[Number(remision.CodigoCliente)]}:</p>
       <p style={{ textIndent: "48px", textAlign: "justify", marginTop: "14px" }}>
         Por este medio, certificamos que el producto en el listado abajo descrito, fue procesado y/o almacenado, bajo
         estándares de inocuidad, por lo que se garantiza, que es apto para el consumo humano y no representan riesgo a
