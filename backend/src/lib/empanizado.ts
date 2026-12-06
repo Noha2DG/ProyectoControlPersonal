@@ -558,6 +558,30 @@ export async function ritmoAnterior(client: any, fecha: string) {
   return { fecha: u.f, horas: rows.map(r => [r.d, Number(r.h), Number(r.g), Number(r.p), Number(r.b)]) };
 }
 
+// Bajo / sobre peso de cada bandeja (usuario, 5 dic 2026). La báscula solo lo marca cuando el empaque
+// tiene "con rango" (Resultado); hoy Coco y Plano se pesan sin rango y todo sale OK, así que aquí se
+// mide contra el rango del empaque (MinG–MaxG de EmpaquePesaje, o el que quedó en la pesada). Venta
+// local es peso libre: nunca cuenta. Si cambian el rango del empaque, cambia también lo de días pasados.
+const FUERA_PESO = `CASE WHEN p.Destino = 'LOCAL' THEN 'OK' WHEN p.Resultado <> 'OK' THEN p.Resultado
+  WHEN COALESCE(p.MinG, ep.MinG) IS NULL OR COALESCE(p.MaxG, ep.MaxG) IS NULL THEN 'OK'
+  WHEN p.PesoNetoG < COALESCE(p.MinG, ep.MinG) THEN 'BAJO' WHEN p.PesoNetoG > COALESCE(p.MaxG, ep.MaxG) THEN 'SOBRE' ELSE 'OK' END`;
+
+/** Por carrito: [fecha, destino, carrito, bandejas, bajo, sobre, rango "min–max", hora, g total, g bajo, g sobre]. */
+export async function carritosPeso(client: any, desde: string, hasta: string) {
+  const rows: any[] = await client.$queryRawUnsafe(`
+    SELECT DATE_FORMAT(p.FechaProduccion, '%Y-%m-%d') AS f, p.Destino AS d, COALESCE(p.Carrito, '') AS c, COUNT(*) AS b,
+           SUM(${FUERA_PESO} = 'BAJO') AS bajo, SUM(${FUERA_PESO} = 'SOBRE') AS sobre,
+           MIN(CONCAT(COALESCE(p.MinG, ep.MinG), '–', COALESCE(p.MaxG, ep.MaxG))) AS r,
+           DATE_FORMAT(MIN(p.CreadoEn), '%H:%i') AS h, SUM(p.PesoNetoG) AS g,
+           SUM(CASE WHEN ${FUERA_PESO} = 'BAJO' THEN p.PesoNetoG ELSE 0 END) AS gBajo,
+           SUM(CASE WHEN ${FUERA_PESO} = 'SOBRE' THEN p.PesoNetoG ELSE 0 END) AS gSobre
+      FROM Pesada p LEFT JOIN EmpaquePesaje ep ON ep.Codigo = p.EmpaqueCodigo
+     WHERE p.Modo = 'EMPANIZADO' AND p.Anulada = 0 AND p.FechaProduccion BETWEEN ? AND ?
+     GROUP BY f, d, c ORDER BY f, MIN(p.CreadoEn)`, desde, hasta);
+  return rows.map(r => [r.f, r.d, String(r.c), Number(r.b), Number(r.bajo ?? 0), Number(r.sobre ?? 0), r.r ?? null, r.h,
+    Number(r.g ?? 0), Number(r.gBajo ?? 0), Number(r.gSobre ?? 0)]);
+}
+
 export async function reporteProduccion(client: any, desde: string, hasta: string) {
   const rows: any[] = await client.$queryRawUnsafe(`
     SELECT DATE_FORMAT(p.FechaProduccion, '%Y-%m-%d') AS Fecha, p.PersonaCodigo AS Codigo,
@@ -565,9 +589,10 @@ export async function reporteProduccion(client: any, desde: string, hasta: strin
            p.MesaCodigo, me.Nombre AS MesaNombre, p.Posicion, p.LoteEmpanizadoId, p.Lote, p.Talla, ta.Descripcion AS DescripcionTalla,
            p.ClaseSalida, cl.Descripcion AS DescripcionClaseSalida, p.Destino, p.CodigoPedido,
            COUNT(*) AS Bandejas, SUM(p.PesoNetoG) AS PesoG,
-           SUM(p.Resultado = 'BAJO') AS BajoPeso, SUM(p.Resultado = 'SOBRE') AS SobrePeso, MAX(p.UnidadesRef) AS UnidadesRef,
+           SUM(${FUERA_PESO} = 'BAJO') AS BajoPeso, SUM(${FUERA_PESO} = 'SOBRE') AS SobrePeso, MAX(p.UnidadesRef) AS UnidadesRef,
            DATE_FORMAT(MIN(p.CreadoEn), '%H:%i') AS Primera, DATE_FORMAT(MAX(p.CreadoEn), '%H:%i') AS Ultima
       FROM Pesada p
+      LEFT JOIN EmpaquePesaje ep ON ep.Codigo = p.EmpaqueCodigo
       LEFT JOIN Empleados e ON e.Codigo = p.PersonaCodigo
       LEFT JOIN MesasEmpanizado me ON me.Codigo = p.MesaCodigo
       LEFT JOIN Clase cl ON cl.Clase = p.ClaseSalida

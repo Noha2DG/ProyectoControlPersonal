@@ -734,6 +734,7 @@ function Produccion() {
           </div>
         ))}
       </div>
+      {destino !== "LOCAL" && <PesoCarritos carritos={(datos?.carritos ?? []).filter(c => deDestino(c[1]))} />}
       {datos?.tiempos && <RitmoDelDia bandejas={bandejasDestino} ponderada={porPersona.ponderada} productos={verProductos ? productos : null}
         anterior={datos.anterior ? { fecha: datos.anterior.fecha, horas: datos.anterior.horas.filter(r => deDestino(r[0])) } : null} />}
       {porPersona.length > 0 && (
@@ -832,6 +833,39 @@ const DESTINOS_REPORTE = {
   EXPORTACION: { titulo: "Red Lobster", sub: "exportación" },
   LOCAL: { titulo: "Empanizado venta local", sub: "venta local" },
 };
+
+// Bajo / sobre peso por carrito (usuario, 5 dic 2026): cada bandeja contra el rango de su empaque
+// (lo calcula el servidor; venta local es peso libre y no se mide). c = [fecha, destino, carrito,
+// bandejas, bajo, sobre, rango, hora de la primera bandeja, gramos total, gramos bajo, gramos sobre].
+// Sin "en N carritos" ni la tabla por carrito (usuario, 5 dic 2026); van las libras.
+function PesoCarritos({ carritos }) {
+  if (!carritos.length) return null;
+  const b = carritos.reduce((t, c) => t + c[3], 0), bajo = carritos.reduce((t, c) => t + c[4], 0), sobre = carritos.reduce((t, c) => t + c[5], 0);
+  const lbDe = i => (carritos.reduce((t, c) => t + (c[i] ?? 0), 0) / 1000) * LB_POR_KG;
+  const lbTotal = lbDe(8), lbBajo = lbDe(9), lbSobre = lbDe(10);
+  const pct = n => (b ? `${Math.round((n / b) * 100)} %` : "");
+  const rangos = [...new Set(carritos.map(c => c[6]).filter(Boolean))];
+  return (
+    <div className="bg-white rounded-xl shadow px-4 py-3 mb-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-bold text-stone-800 mr-2">Peso de las bandejas</h3>
+        <div className="rounded-lg border-l-4 border-amber-500 bg-amber-50 px-3 py-1">
+          <div className="text-[10px] uppercase tracking-wider text-amber-700 font-semibold">▼ Bajo peso</div>
+          <div className="text-lg font-bold text-amber-700 tabular-nums leading-tight">{bajo.toLocaleString("es-GT")} <span className="text-xs font-semibold">bandejas · {kg(lbBajo)} lb · {pct(bajo)}</span></div>
+        </div>
+        <div className="rounded-lg border-l-4 border-red-500 bg-red-50 px-3 py-1">
+          <div className="text-[10px] uppercase tracking-wider text-red-700 font-semibold">▲ Sobre peso</div>
+          <div className="text-lg font-bold text-red-700 tabular-nums leading-tight">{sobre.toLocaleString("es-GT")} <span className="text-xs font-semibold">bandejas · {kg(lbSobre)} lb · {pct(sobre)}</span></div>
+        </div>
+        <div className="rounded-lg border-l-4 border-emerald-500 bg-emerald-50 px-3 py-1">
+          <div className="text-[10px] uppercase tracking-wider text-emerald-700 font-semibold">En rango</div>
+          <div className="text-lg font-bold text-emerald-700 tabular-nums leading-tight">{(b - bajo - sobre).toLocaleString("es-GT")} <span className="text-xs font-semibold">bandejas · {kg(lbTotal - lbBajo - lbSobre)} lb · {pct(b - bajo - sobre)}</span></div>
+        </div>
+        <span className="text-xs text-stone-500">Rango del empaque: {rangos.join(", ") || "—"} g</span>
+      </div>
+    </div>
+  );
+}
 
 const Dato = ({ t, v, u }) => (
   <div className="rounded-lg bg-white shadow-sm border-l-4 border-amber-200 px-3 py-1.5 min-w-[6.5rem]">
