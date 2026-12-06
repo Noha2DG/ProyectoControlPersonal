@@ -558,6 +558,54 @@ export async function ritmoAnterior(client: any, fecha: string) {
   return { fecha: u.f, horas: rows.map(r => [r.d, Number(r.h), Number(r.g), Number(r.p), Number(r.b)]) };
 }
 
+// Ritmo histórico por hora (usuario, 5 dic 2026): promedio PONDERADO de libras por persona a cada hora
+// en los últimos 20 días trabajados antes de `fecha` (todas las libras de esa hora ÷ todas las personas
+// de esa hora), por destino. Sale en "Ver por hora".
+//
+// Rendimiento: la suma de un día cerrado casi no cambia, así que se guarda EN MEMORIA POR DÍA (no por
+// consulta): la primera vez se leen los ~30 días de golpe; después solo se pide el día que falte
+// (normalmente ayer), que va por el índice de FechaProduccion. Un día guardado se vuelve a leer a las
+// 2 horas por si lo corrigieron (anular bandejas). Días sin Empanizado se guardan vacíos.
+const DIA_HIST_MS = 2 * 60 * 60_000;
+const cacheDiaHist = new Map<string, { en: number; filas: { d: string; h: number; g: number; p: number }[] }>();
+// Siempre los últimos 20 días TRABAJADOS (usuario, 5 dic 2026); se buscan en 45 días de calendario
+// para que domingos, feriados o paros no dejen el promedio con menos días.
+// No cuenta antes del 23 nov 2026 (usuario, 5 dic 2026): ese día Empanizado arrancó en firme; las
+// semanas de arranque (12–17 nov, < 3 lb por persona-hora) bajaban el promedio. Con 20 días después
+// del 23 nov, esta fecha deja de importar.
+const DIAS_HISTORICO = 20, VENTANA_HISTORICO = 45, HISTORICO_DESDE = "2026-11-23";
+export async function ritmoHistorico(client: any, fecha: string) {
+  const dias = DIAS_HISTORICO, ventana = VENTANA_HISTORICO;
+  const base = new Date(`${fecha}T12:00:00Z`);
+  const candidatos = Array.from({ length: ventana }, (_, i) => new Date(base.getTime() - (i + 1) * 86_400_000).toISOString().slice(0, 10))
+    .filter(f => f >= HISTORICO_DESDE);
+  const faltan = candidatos.filter(f => { const c = cacheDiaHist.get(f); return !c || Date.now() - c.en > DIA_HIST_MS; });
+  if (faltan.length) {
+    const rows: any[] = await client.$queryRawUnsafe(`
+      SELECT DATE_FORMAT(FechaProduccion, '%Y-%m-%d') AS f, COALESCE(Destino, 'EXPORTACION') AS d, HOUR(CreadoEn) AS h,
+             SUM(PesoNetoG) AS g, COUNT(DISTINCT PersonaCodigo) AS p
+        FROM Pesada
+       WHERE FechaProduccion IN (${enLista(faltan)}) AND Modo = 'EMPANIZADO' AND Anulada = 0 AND PersonaCodigo IS NOT NULL
+       GROUP BY f, d, h`, ...faltan);
+    const ahora = Date.now();
+    for (const f of faltan) cacheDiaHist.set(f, { en: ahora, filas: [] });
+    for (const r of rows) cacheDiaHist.get(String(r.f))?.filas.push({ d: r.d === "LOCAL" ? "LOCAL" : "EXPORTACION", h: Number(r.h), g: Number(r.g), p: Number(r.p) });
+    if (cacheDiaHist.size > 400) for (const k of [...cacheDiaHist.keys()].sort().slice(0, cacheDiaHist.size - 400)) cacheDiaHist.delete(k);
+  }
+  const fechas = candidatos.filter(f => cacheDiaHist.get(f)!.filas.length).slice(0, dias).sort();
+  const m = new Map<string, { d: string; h: number; g: number; p: number; n: number }>();
+  for (const f of fechas) for (const r of cacheDiaHist.get(f)!.filas) {
+    if (!(r.p > 0)) continue;
+    const key = `${r.d}|${r.h}`, x = m.get(key) ?? { d: r.d, h: r.h, g: 0, p: 0, n: 0 };
+    x.g += r.g; x.p += r.p; x.n += 1;
+    m.set(key, x);
+  }
+  // [destino, hora, libras por persona ponderadas, días con esa hora, gramos, personas] (gramos y
+  // personas para el promedio ponderado del total en "Ver por hora").
+  const horas = [...m.values()].map(x => [x.d, x.h, (x.g / 1000) * 2.20462 / x.p, x.n, x.g, x.p]);
+  return { dias: fechas.length, desde: fechas[0] ?? null, hasta: fechas.at(-1) ?? null, horas };
+}
+
 // Bajo / sobre peso de cada bandeja (usuario, 5 dic 2026). La báscula solo lo marca cuando el empaque
 // tiene "con rango" (Resultado); hoy Coco y Plano se pesan sin rango y todo sale OK, así que aquí se
 // mide contra el rango del empaque (MinG–MaxG de EmpaquePesaje, o el que quedó en la pesada). Venta

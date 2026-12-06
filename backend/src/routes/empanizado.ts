@@ -5,7 +5,7 @@ import { hoyGT } from "../lib/dateGT.ts";
 import { historial } from "../lib/resumenEmpanizado.ts";
 import {
   ErrorEmpanizado, saldoPiso, tomarDelPiso, listarLotes, detalleLote, bajarAlPiso, registrarDescarte,
-  deshacerMovimiento, cerrarLote, reabrirLote, reporteProduccion, carritosPeso, tiemposProduccion, ritmoAnterior,
+  deshacerMovimiento, cerrarLote, reabrirLote, reporteProduccion, carritosPeso, ritmoHistorico, tiemposProduccion, ritmoAnterior,
 } from "../lib/empanizado.ts";
 import { ErrorPosicion, asignarPosicion, quitarPosicion, deshacerPosicion, validarFecha } from "../lib/posicionEmpanizado.ts";
 
@@ -103,9 +103,10 @@ router.get("/reporte", requirePerm("empanizado", "reporte"), async (req: AuthReq
   try {
     const { desde, hasta } = rango(req, 62);
     // Un solo día: también el ritmo del día anterior trabajado, para la gráfica (usuario, 27 nov 2026).
-    const [filas, tiempos, anterior, carritos] = await Promise.all([reporteProduccion(prisma, desde, hasta), tiemposProduccion(prisma, desde, hasta),
-      desde === hasta ? ritmoAnterior(prisma, desde) : null, carritosPeso(prisma, desde, hasta)]);
-    res.json({ desde, hasta, filas, tiempos, anterior, carritos });
+    const [filas, tiempos, anterior, carritos, historico] = await Promise.all([reporteProduccion(prisma, desde, hasta), tiemposProduccion(prisma, desde, hasta),
+      desde === hasta ? ritmoAnterior(prisma, desde) : null, carritosPeso(prisma, desde, hasta),
+      desde === hasta ? ritmoHistorico(prisma, desde) : null]);
+    res.json({ desde, hasta, filas, tiempos, anterior, carritos, historico });
   } catch (err) { responder(res, err); }
 });
 
