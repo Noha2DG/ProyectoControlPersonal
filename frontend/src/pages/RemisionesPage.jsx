@@ -5,6 +5,7 @@ import { authHeader, usePuede, useAuth } from "../context/AuthContext.jsx";
 import { useColWidths, useOrden, ordenarFilas, Th, Colgroup } from "../components/ResizableTh.jsx";
 import AvisoModal from "../components/AvisoModal.jsx";
 import HojaRemisionModal from "../components/HojaRemisionModal.jsx";
+import HojasFilaModal from "../components/HojasFilaModal.jsx";
 import CertificadoCalidadModal, { llevaCertificado } from "../components/CertificadoCalidadModal.jsx";
 import ModalEscaneo from "../components/ModalEscaneo.jsx";
 import PisoDeRemision from "../components/PisoDeRemision.jsx";
@@ -466,6 +467,7 @@ function PanelRemision({ remisionId, onClose, onCambio }) {
   const [modalAnular, setModalAnular] = useState(false);
   const [mostrarHoja, setMostrarHoja] = useState(false);
   const [verEstiba, setVerEstiba] = useState(false);
+  const [mostrarFilas, setMostrarFilas] = useState(false);
   const [mostrarCertificado, setMostrarCertificado] = useState(false);
   const [avance, setAvance] = useState({}); // DetalleId -> avance de esa línea de la proforma
   const [widths, startResize] = useColWidths("remision_lineas", LINEAS_COL_DEFAULTS);
@@ -897,6 +899,14 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
                 Imprimir
               </button>
             )}
+            {/* Hojas de fila (borrador, 7 dic 2026): la hoja que se pega al terminar cada fila del
+                contenedor, con talla+producto, lotes y el total de masters. Solo si la serie lleva línea. */}
+            {remision && remision.Estatus !== "Anulada" && pideLinea && puedeImprimir && (
+              <button onClick={() => setMostrarFilas(true)}
+                className="px-4 py-2 rounded-lg text-sm font-semibold text-teal-700 bg-teal-50 border border-teal-200 hover:bg-teal-100 transition">
+                Hojas de fila
+              </button>
+            )}
             {/* Certificado de calidad: solo cuando la salida ya se confirmó (lo que va en él es lo que
                 salió) y solo para los clientes que lo piden: SUMINISTROS (18 nov 2026) y WALMART (4 dic 2026). */}
             {remision?.Estatus === "Confirmada" && llevaCertificado(remision.CodigoCliente) && puedeImprimir && (
@@ -950,6 +960,7 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
         <ModalAnularRemision remision={remision} onConfirmar={handleAnular} onCerrar={() => setModalAnular(false)} />
       )}
       {mostrarHoja && <HojaRemisionModal remisionId={remisionId} onCerrar={() => setMostrarHoja(false)} />}
+      {mostrarFilas && <HojasFilaModal remisionId={remisionId} onCerrar={() => setMostrarFilas(false)} />}
       {verEstiba && <EstibaContenedor remisionId={remisionId} onCerrar={() => setVerEstiba(false)} />}
       {mostrarCertificado && <CertificadoCalidadModal remisionId={remisionId} onCerrar={() => setMostrarCertificado(false)} />}
       {aviso && <AvisoModal {...aviso} onCerrar={() => cerrar(true)} onCancelar={() => cerrar(false)} />}
