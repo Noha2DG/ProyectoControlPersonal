@@ -5,9 +5,16 @@ import { LB_POR_KG } from "../utils/destajo.js";
 
 const API = "/api/presentacion";
 
-const COL_DEFAULTS = { codigo: 90, descripcion: 180, abreviatura: 110, tipoMedida: 110, pesoKG: 90, pesoLb: 90, cajasXMaster: 110, estado: 100, acciones: 150 };
+const COL_DEFAULTS = { codigo: 90, descripcion: 180, abreviatura: 110, tipoMedida: 110, pesoKG: 90, pesoLb: 90, cajasXMaster: 110, pesoMasterKG: 120, estado: 100, acciones: 150 };
 const COLS = Object.keys(COL_DEFAULTS);
 const EMPTY = { Codigo: "", Descripcion: "", Abreviatura: "", TipoMedida: "Kilos", PesoKG: "", PesoLb: "", CajasXMaster: "" };
+
+// Peso total del master en kg: lo mismo que calcula el backend para cada master en bodega.
+function pesoMasterKG(item) {
+  const kg = Number(item.PesoKG), cajas = Number(item.CajasXMaster);
+  if (!Number.isFinite(kg) || !Number.isFinite(cajas)) return "—";
+  return Number((kg * cajas).toFixed(5));
+}
 
 // Misma constante de kg↔lb que el resto de la aplicación (utils/destajo.js).
 const round5 = n => Math.round(n * 100000) / 100000;
@@ -178,6 +185,7 @@ export default function PresentacionPage() {
                 <Th width={widths.pesoKG} onResizeStart={startResize("pesoKG")} className="px-4 py-3 text-right whitespace-nowrap">Peso KG</Th>
                 <Th width={widths.pesoLb} onResizeStart={startResize("pesoLb")} className="px-4 py-3 text-right whitespace-nowrap">Peso Lb</Th>
                 <Th width={widths.cajasXMaster} onResizeStart={startResize("cajasXMaster")} className="px-4 py-3 text-right whitespace-nowrap">Cajas x Master</Th>
+                <Th width={widths.pesoMasterKG} onResizeStart={startResize("pesoMasterKG")} className="px-4 py-3 text-right whitespace-nowrap">Peso Master KG</Th>
                 <Th width={widths.estado} onResizeStart={startResize("estado")} className="px-4 py-3 text-center">Estado</Th>
                 <Th width={widths.acciones} onResizeStart={startResize("acciones")} className="px-4 py-3 text-center">Acciones</Th>
               </tr>
@@ -192,6 +200,9 @@ export default function PresentacionPage() {
                   <td className="px-4 py-3 text-right whitespace-nowrap">{item.PesoKG}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">{item.PesoLb}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">{item.CajasXMaster}</td>
+                  {/* Mismo cálculo que el peso del master en bodega (lib/masters.ts: PesoKG × CajasXMaster),
+                      redondeado a los 5 decimales de la presentación para no mostrar ruido de flotante. */}
+                  <td className="px-4 py-3 text-right whitespace-nowrap font-semibold text-gray-900">{pesoMasterKG(item)}</td>
                   <td className="px-4 py-3 text-center">
                     <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${item.Activo ? "bg-green-100 text-green-700" : "bg-red-100 text-red-600"}`}>
                       {item.Activo ? "Activo" : "Inactivo"}
@@ -214,7 +225,7 @@ export default function PresentacionPage() {
                 </tr>
               ))}
               {filtrados.length === 0 && (
-                <tr><td colSpan={9} className="px-4 py-8 text-center text-gray-400">Sin registros</td></tr>
+                <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-400">Sin registros</td></tr>
               )}
             </tbody>
           </table>
