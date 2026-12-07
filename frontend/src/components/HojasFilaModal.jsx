@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { authHeader } from "../context/AuthContext.jsx";
 
@@ -41,34 +41,75 @@ function agruparFilas(lineas) {
     });
 }
 
+// ── Tamaño de letra: se MIDE, no se estima ──
+// Objetivo (usuario, 7 dic 2026): letra lo más grande posible y centrada, que se achique sola cuando
+// la fila trae muchos lotes, y que TODO quepa en una sola hoja. Una estimación por fórmula se quedó
+// corta (la fila 22 dejaba media hoja vacía), así que cada hoja se arma fuera de la vista con las
+// medidas reales del papel y se busca (búsqueda binaria) la letra más grande que no se desborda ni a
+// lo alto ni a lo ancho, en una y en dos columnas; gana la que deje la letra más grande.
+const ESCALA_LOTE = 0.75;    // el renglón de lote va a 3/4 del título
+const MARGEN_GRUPO = 0.35;   // espacio debajo de cada grupo, en em del título
+const MAX_UNA_COLUMNA = 60;  // pt del título con poco contenido
+const MAX_DOS_COLUMNAS = 40;
+const MIN_PT = 6;
+const PREFERIR_UNA = 20;     // con una columna a ≥ 20 pt no se parte en dos aunque dos dé algo más
+const HOLGURA = 0.97;        // un 3 % menos que el límite medido, por diferencias de la impresora
+const ANCHO_HOJA = "19cm";   // carta (21.59 cm) − márgenes de 1.2 cm por lado, con un poco de aire
+const ALTO_HOJA = "25.4cm";
+const ZOOM_VISTA = 0.42;     // la vista previa es la misma hoja de papel, achicada
+
 const DOS_COLUMNAS = { columnCount: 2, columnGap: "2.5rem", columnRule: "2px solid #000" };
 // Sin esto el navegador quita bordes y fondos "decorativos" al imprimir en algunos ajustes.
 const IMPRIMIR_COLOR = { WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" };
 
-// Una hoja. `impresa` = la versión de papel: alto fijo de la hoja carta para que el total quede
-// siempre abajo, como en la hoja a mano. En pantalla va a escala, dentro de un marco.
-function HojaFila({ f, folio, impresa }) {
-  const dosColumnas = f.grupos.length > 6;
+function cabe(medio) {
+  if (medio.scrollHeight > medio.clientHeight + 1) return false;
+  // En dos columnas lo que no cabe a lo alto se va a una tercera columna, hacia el lado.
+  if (medio.scrollWidth > medio.clientWidth + 1) return false;
+  // Cada renglón va sin partir: si no cabe a lo ancho de su columna, se desborda y se nota aquí.
+  for (const p of medio.querySelectorAll("p")) if (p.scrollWidth > p.clientWidth + 1) return false;
+  return true;
+}
+
+function mayorQueCabe(medio, dosColumnas, max) {
+  Object.assign(medio.style, dosColumnas ? DOS_COLUMNAS : { columnCount: "", columnGap: "", columnRule: "" });
+  let lo = MIN_PT, hi = max;
+  for (let i = 0; i < 14; i++) {
+    const mid = (lo + hi) / 2;
+    medio.style.fontSize = `${mid}pt`;
+    if (cabe(medio)) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+function medirHoja(hoja, nGrupos) {
+  const medio = hoja.querySelector("[data-medio]");
+  const una = mayorQueCabe(medio, false, MAX_UNA_COLUMNA);
+  const dos = nGrupos > 1 && una < PREFERIR_UNA ? mayorQueCabe(medio, true, MAX_DOS_COLUMNAS) : 0;
+  return dos > una ? { dosColumnas: true, pt: dos * HOLGURA } : { dosColumnas: false, pt: una * HOLGURA };
+}
+
+// Una hoja, siempre con las medidas del papel (en pantalla se achica con zoom). El total va siempre
+// abajo, como en la hoja a mano.
+function HojaFila({ f, folio, ajuste, imprimir = false }) {
   return (
-    <div className={`flex flex-col text-black bg-white ${impresa ? "h-[25.4cm] border-[3px] border-black p-[0.8cm] break-after-page last:break-after-auto" : "h-[680px] border-2 border-black shadow-sm p-6"}`}
-      style={IMPRIMIR_COLOR}>
+    <div data-fila={f.fila}
+      className={`flex flex-col text-black bg-white border-[3px] border-black p-[0.8cm] mx-auto ${imprimir ? "break-after-page last:break-after-auto" : ""}`}
+      style={{ ...IMPRIMIR_COLOR, width: ANCHO_HOJA, height: ALTO_HOJA }}>
       <div className="text-center">
-        <p className={`${impresa ? "text-[64pt]" : "text-5xl"} font-serif font-bold leading-none tracking-wide`}>FILA</p>
-        <p className={`${impresa ? "text-[64pt]" : "text-5xl"} font-serif font-bold leading-tight`}>
-          No. {String(f.fila).padStart(2, "0")}
-        </p>
+        <p className="text-[64pt] font-serif font-bold leading-none tracking-wide">FILA</p>
+        <p className="text-[64pt] font-serif font-bold leading-tight">No. {String(f.fila).padStart(2, "0")}</p>
       </div>
 
       {/* Dos columnas: columnas de texto (se leen de arriba abajo, primero la izquierda) con una
           línea en medio para que se vea dónde termina una y empieza la otra (usuario, 7 dic 2026). */}
-      <div className="flex-1 mt-4 min-h-0" style={dosColumnas ? DOS_COLUMNAS : undefined}>
+      <div data-medio className="flex-1 mt-4 min-h-0 overflow-hidden"
+        style={{ fontSize: `${ajuste.pt.toFixed(2)}pt`, ...(ajuste.dosColumnas ? DOS_COLUMNAS : {}) }}>
         {f.grupos.map(g => (
-          <div key={g.clave} className="mb-3 break-inside-avoid">
-            <p className={`${impresa ? (dosColumnas ? "text-[16pt]" : "text-[22pt]") : (dosColumnas ? "text-base" : "text-xl")} font-bold leading-tight`}>
-              {g.talla} {g.proceso}
-            </p>
+          <div key={g.clave} className="text-center break-inside-avoid" style={{ marginBottom: `${MARGEN_GRUPO}em` }}>
+            <p className="font-bold whitespace-nowrap" style={{ lineHeight: 1.15 }}>{g.talla} {g.proceso}</p>
             {g.lotes.map(([lote, n]) => (
-              <p key={lote} className={`${impresa ? (dosColumnas ? "text-[13pt]" : "text-[17pt]") : (dosColumnas ? "text-sm" : "text-base")} font-mono pl-6 leading-snug`}>
+              <p key={lote} className="font-mono whitespace-nowrap" style={{ fontSize: `${ESCALA_LOTE}em`, lineHeight: 1.2 }}>
                 {lote} = {n}
               </p>
             ))}
@@ -77,9 +118,9 @@ function HojaFila({ f, folio, impresa }) {
       </div>
 
       <div className="text-center">
-        <p className={`${impresa ? "text-[110pt]" : "text-7xl"} font-bold leading-none tabular-nums border-b-4 border-black inline-block px-10`}>{f.total}</p>
-        <p className={`${impresa ? "text-[56pt]" : "text-4xl"} font-serif font-bold leading-tight tracking-wide`}>MASTER</p>
-        <p className={`${impresa ? "text-[9pt]" : "text-[10px]"} text-gray-500 mt-1`}>{folio}</p>
+        <p className="text-[110pt] font-bold leading-none tabular-nums border-b-4 border-black inline-block px-10">{f.total}</p>
+        <p className="text-[56pt] font-serif font-bold leading-tight tracking-wide">MASTER</p>
+        <p className="text-[9pt] text-gray-500 mt-1">{folio}</p>
       </div>
     </div>
   );
@@ -99,6 +140,21 @@ export default function HojasFilaModal({ remisionId, onCerrar }) {
   const filas = useMemo(() => (remision?.Lineas ? agruparFilas(remision.Lineas) : []), [remision]);
   const sinLinea = remision?.Lineas?.filter(l => l.LineaContenedor == null).length ?? 0;
   const aImprimir = elegida === "todas" ? filas : filas.filter(f => f.fila === elegida);
+
+  // Medición: las hojas se arman una vez fuera de la vista (mismas medidas del papel) y de ahí sale
+  // el tamaño de letra de cada fila. Hasta tenerlo no se muestra ni se deja imprimir.
+  const medidorRef = useRef(null);
+  const [ajustes, setAjustes] = useState(null); // { [fila]: { pt, dosColumnas } }
+  useLayoutEffect(() => {
+    if (!filas.length || !medidorRef.current) return;
+    const nuevos = {};
+    for (const f of filas) {
+      const hoja = medidorRef.current.querySelector(`[data-fila="${f.fila}"]`);
+      if (hoja) nuevos[f.fila] = medirHoja(hoja, f.grupos.length);
+    }
+    setAjustes(nuevos);
+  }, [filas]);
+  const ajusteDe = (f) => ajustes?.[f.fila] ?? { pt: 12, dosColumnas: false };
 
   // El navegador toma el nombre del PDF del título de la página.
   useEffect(() => {
@@ -124,7 +180,7 @@ export default function HojasFilaModal({ remisionId, onCerrar }) {
               <option value="todas">Todas las filas ({filas.length})</option>
               {filas.map(f => <option key={f.fila} value={f.fila}>Fila {f.fila} · {f.total} masters</option>)}
             </select>
-            <button onClick={() => window.print()} disabled={loading || !aImprimir.length}
+            <button onClick={() => window.print()} disabled={loading || !ajustes || !aImprimir.length}
               className="px-4 py-2 rounded-lg text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 transition disabled:opacity-50">
               Imprimir {elegida === "todas" ? `${aImprimir.length} hoja${aImprimir.length !== 1 ? "s" : ""}` : "hoja"}
             </button>
@@ -142,20 +198,35 @@ export default function HojasFilaModal({ remisionId, onCerrar }) {
                       {sinLinea} master(s) sin línea del contenedor no salen en ninguna hoja.
                     </p>
                   )}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    {aImprimir.map(f => <HojaFila key={f.fila} f={f} folio={remision.Folio} />)}
-                  </div>
+                  {/* La vista previa es la hoja de papel misma, achicada: lo que se ve es lo que sale. */}
+                  {!ajustes ? <p className="text-gray-400 text-sm">Ajustando el tamaño de letra…</p> : (
+                    <div className="flex flex-wrap justify-center gap-6">
+                      {aImprimir.map(f => (
+                        <div key={f.fila} className="shadow-md" style={{ zoom: ZOOM_VISTA }}>
+                          <HojaFila f={f} folio={remision.Folio} ajuste={ajusteDe(f)} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
           </div>
         </div>
       </div>
 
+      {/* Medidor: fuera de la vista pero con layout real (visibility, no display:none). */}
+      {filas.length > 0 && !ajustes && (
+        <div ref={medidorRef} aria-hidden="true" className="print:hidden"
+          style={{ position: "fixed", left: -100000, top: 0, visibility: "hidden", pointerEvents: "none" }}>
+          {filas.map(f => <HojaFila key={f.fila} f={f} folio={remision.Folio} ajuste={{ pt: 12, dosColumnas: false }} />)}
+        </div>
+      )}
+
       {/* Lo que se imprime — portado a #print-root, mismo patrón que la hoja de remisión. */}
-      {aImprimir.length > 0 && createPortal(
+      {ajustes && aImprimir.length > 0 && createPortal(
         <div className="hidden print:block">
           <style>{"@media print { @page { size: letter; margin: 1.2cm; } }"}</style>
-          {aImprimir.map(f => <HojaFila key={f.fila} f={f} folio={remision.Folio} impresa />)}
+          {aImprimir.map(f => <HojaFila key={f.fila} f={f} folio={remision.Folio} ajuste={ajusteDe(f)} imprimir />)}
         </div>,
         document.getElementById("print-root")
       )}
