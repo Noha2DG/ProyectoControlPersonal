@@ -16,17 +16,16 @@ function fmtDia(iso) {
 // El detalle impreso se agrupa por producto, no una fila por master: al cliente y a la aduana les
 // importa "cuántos masters de tal talla van", no el correlativo de cada caja. La trazabilidad
 // master a master ya vive en el sistema y en el kardex.
-// En exportación la LÍNEA DEL CONTENEDOR entra en la clave de agrupación y ordena el listado: el
-// papel se usa para estibar y para auditar la carga, así que "qué va en la línea 3" tiene que
-// leerse directo, sin recomponerlo mentalmente.
+// Un renglón por pedido + lote + producto (talla y presentación incluidas). La LÍNEA DEL CONTENEDOR
+// ya no separa renglones (usuario, 7 dic 2026: en EX-0007 el G749Q016 salía en tres renglones, uno
+// por línea); se anotan todas las líneas donde va ("1, 2, 3") y el listado se ordena por la primera.
 // Exportada: el certificado de calidad (CertificadoCalidadModal) usa ESTA misma agrupación, para que
 // sus renglones y cantidades sean idénticos a los de la remisión impresa (pedido del usuario, 18 nov).
 export function agruparLineasRemision(remision) {
-  const conLinea = remision.PideLinea === true;
-  return Object.values(remision.Lineas.reduce((acc, l) => {
-    const clave = `${conLinea ? l.LineaContenedor : ""}|${l.CodigoPedido}|${l.DescripcionProceso}|${l.DescripcionTalla}|${l.DescripcionPresentacion}|${l.Lote}`;
+  const grupos = Object.values(remision.Lineas.reduce((acc, l) => {
+    const clave = `${l.CodigoPedido}|${l.DescripcionProceso}|${l.DescripcionTalla}|${l.DescripcionPresentacion}|${l.Lote}`;
     acc[clave] ??= {
-      clave, CodigoPedido: l.CodigoPedido, Lote: l.Lote, Linea: l.LineaContenedor,
+      clave, CodigoPedido: l.CodigoPedido, Lote: l.Lote, lineas: new Set(),
       Producto: `${l.DescripcionProceso} ${l.DescripcionTalla} ${l.DescripcionPresentacion}`,
       DescripcionProceso: l.DescripcionProceso, DescripcionTalla: l.DescripcionTalla,
       PesoLbCaja: l.PesoLbCaja, FechaProduccion: l.FechaProduccion,
@@ -37,8 +36,13 @@ export function agruparLineasRemision(remision) {
     acc[clave].Masters += 1;
     acc[clave].Kg += l.PesoMasterKG;
     acc[clave].Lb += l.PesoMasterLb;
+    if (l.LineaContenedor != null) acc[clave].lineas.add(Number(l.LineaContenedor));
     return acc;
-  }, {})).sort((a, b) => (a.Linea ?? 0) - (b.Linea ?? 0));
+  }, {})).map(({ lineas, ...g }) => {
+    const ls = [...lineas].sort((a, b) => a - b);
+    return { ...g, PrimeraLinea: ls[0] ?? null, Linea: ls.length ? ls.join(", ") : null };
+  });
+  return grupos.sort((a, b) => ((a.PrimeraLinea ?? 0) - (b.PrimeraLinea ?? 0)) || String(a.Lote).localeCompare(String(b.Lote)));
 }
 
 // El documento en sí — vive DUPLICADO a propósito (vista previa en pantalla dentro del modal y una
@@ -51,7 +55,8 @@ function ContenidoHoja({ remision }) {
   const muestra = remision.Destino === "Muestra";
   const exportacion = remision.PideEmbarque === true;
 
-  const conLinea = remision.PideLinea === true;
+  // Sin columna Línea (usuario, 7 dic 2026): el papel va por lote y producto; la línea del
+  // contenedor se consulta en "Ver estiba".
   const agrupado = agruparLineasRemision(remision);
 
   const destino = muestra ? "Muestra para análisis" : interno
@@ -110,7 +115,6 @@ function ContenidoHoja({ remision }) {
       <table className="w-full text-base">
         <thead>
           <tr className="text-left text-gray-600 uppercase border-b-2 border-gray-800 text-sm">
-            {conLinea && <th className="py-2 pr-3 text-center">Línea</th>}
             <th className="py-2 pr-3">Pedido</th>
             <th className="py-2 pr-3">Cliente de la etiqueta</th>
             <th className="py-2 pr-3">Lote</th>
@@ -123,7 +127,6 @@ function ContenidoHoja({ remision }) {
         <tbody className="divide-y divide-gray-100">
           {agrupado.map(g => (
             <tr key={g.clave}>
-              {conLinea && <td className="py-1.5 pr-3 text-center font-mono font-bold">{g.Linea ?? "—"}</td>}
               <td className="py-1.5 pr-3 font-mono">{g.CodigoPedido}</td>
               <td className="py-1.5 pr-3 max-w-[10rem] print:max-w-[14rem]">
                 <div className="flex items-baseline">
@@ -142,14 +145,14 @@ function ContenidoHoja({ remision }) {
             </tr>
           ))}
           {agrupado.length === 0 && (
-            <tr><td colSpan={conLinea ? 8 : 7} className="py-6 text-center text-gray-400">Sin producto</td></tr>
+            <tr><td colSpan={7} className="py-6 text-center text-gray-400">Sin producto</td></tr>
           )}
         </tbody>
         {/* Totales al pie, debajo de su columna (18 nov 2026, pedido del usuario): arriba de la tabla
             se leían antes que el detalle y no quedaban alineados con lo que suman. */}
         <tfoot>
           <tr className="border-t-2 border-gray-800 font-bold">
-            <td colSpan={conLinea ? 5 : 4} className="pt-2 pr-3 text-right uppercase text-sm text-gray-600">Total</td>
+            <td colSpan={4} className="pt-2 pr-3 text-right uppercase text-sm text-gray-600">Total</td>
             <td className="pt-2 pr-3 text-right font-mono text-lg">{remision.CantidadMasters}</td>
             <td className="pt-2 pr-3 text-right text-lg">{remision.PesoKg.toFixed(2)}</td>
             <td className="pt-2 text-right text-lg">{remision.PesoLb.toFixed(2)}</td>
