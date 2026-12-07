@@ -292,8 +292,9 @@ export async function detalleLote(client: any, id: number) {
   const movimientos: any[] = await client.$queryRawUnsafe(`
     SELECT m.MovimientoId, m.Tipo, DATE_FORMAT(m.FechaHora, '%Y-%m-%d %H:%i') AS FechaHora, m.Lote, m.Clase, m.Talla,
            DATE_FORMAT(m.FechaLote, '%Y-%m-%d') AS FechaLote, m.PesoKg, m.Motivo, m.NumeroTermo, m.RegistradoPor, rm.Folio AS FolioRemision,
-           COALESCE(m.BodegaOrigen, m.BodegaDestino) AS Bodega
+           COALESCE(m.BodegaOrigen, m.BodegaDestino) AS Bodega, ta.Descripcion AS DescripcionTalla
       FROM MovimientoPiso m LEFT JOIN Remisiones rm ON rm.RemisionId = m.RemisionId
+      LEFT JOIN Tallas ta ON ta.Codigo = m.Talla
      WHERE m.LoteEmpanizadoId = ? ORDER BY m.MovimientoId`, id);
   const personas: any[] = await client.$queryRawUnsafe(`
     SELECT p.PersonaCodigo AS Codigo, CONCAT_WS(' ', e.PrimerNombre, e.SegundoNombre, e.PrimerApellido, e.SegundoApellido) AS Nombre,

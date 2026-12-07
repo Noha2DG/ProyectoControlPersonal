@@ -552,13 +552,20 @@ function DetalleModal({ id, puedeEditar, onClose }) {
           <div>
             <h3 className="text-sm font-semibold text-gray-700 mb-2">Movimientos del lote</h3>
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-gray-500 border-b"><th className="py-1">Cuándo</th><th>Qué</th><th>Detalle</th><th className="text-right">Kg</th><th /></tr></thead>
+              <thead><tr className="text-left text-xs text-gray-500 border-b"><th className="py-1">Cuándo</th><th>Qué</th><th>Talla</th><th>Detalle</th><th className="text-right">Kg</th><th /></tr></thead>
               <tbody>
                 {d.Movimientos.map(m => (
                   <tr key={m.MovimientoId} className="border-b border-gray-50">
                     <td className="py-1.5 text-gray-600">{m.FechaHora}</td>
                     <td>{TIPO_MOV[m.Tipo] ?? m.Tipo}</td>
-                    <td className="text-gray-600">{m.NumeroTermo && <span className="font-mono">Termo {m.NumeroTermo} · </span>}{m.Tipo === "PROCESADO" ? `${m.Clase} · ${m.Motivo ?? ""}` : m.Tipo === "BAJADO" ? `talla ${m.Talla}${m.Motivo ? ` · ${m.Motivo}` : ""}` : m.Motivo ?? (m.FolioRemision ? m.FolioRemision : "")} <span className="text-xs text-gray-400">{m.RegistradoPor}</span></td>
+                    {/* Talla del movimiento (usuario, 7 dic 2026); resaltada si no es la del lote (p. ej. un termo
+                        de otra talla unido al lote) y con el lote de origen si es otro. */}
+                    <td className={`whitespace-nowrap pr-2 ${m.Tipo !== "PROCESADO" && m.Talla !== d.Talla ? "font-semibold text-amber-700" : "text-gray-700"}`}
+                      title={m.Tipo !== "PROCESADO" && m.Talla !== d.Talla ? "Talla distinta a la del lote" : ""}>
+                      {m.DescripcionTalla ?? m.Talla}
+                      {m.Lote && m.Lote !== d.Lote && <span className="block text-[11px] font-normal text-gray-400 font-mono">{m.Lote}</span>}
+                    </td>
+                    <td className="text-gray-600">{m.NumeroTermo && <span className="font-mono">Termo {m.NumeroTermo} · </span>}{m.Tipo === "PROCESADO" ? `${m.Clase} · ${m.Motivo ?? ""}` : m.Tipo === "BAJADO" ? (m.Motivo ?? "") : m.Motivo ?? (m.FolioRemision ? m.FolioRemision : "")} <span className="text-xs text-gray-400">{m.RegistradoPor}</span></td>
                     <td className="text-right font-semibold">{kg(m.PesoKg)}</td>
                     <td className="text-right">
                       {puedeEditar && d.Estado === "Abierto" && m.Tipo !== "PROCESADO" && (
