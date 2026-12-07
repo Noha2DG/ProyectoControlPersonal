@@ -109,7 +109,8 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
     const qs = serie?.TipoCliente ? `?tipoCliente=${serie.TipoCliente}` : "";
     fetch(`/api/pedidos${qs}`, { headers: authHeader() })
       .then(r => r.json())
-      .then(data => { if (Array.isArray(data)) setPedidos(data); });
+      // Solo los pedidos activos (usuario, 7 dic 2026): los Terminados no se ofrecen al crear.
+      .then(data => { if (Array.isArray(data)) setPedidos(data.filter(p => p.Estatus === "Proceso")); });
   }, [pidePedido, serie?.TipoCliente]);
 
   useEffect(() => {
