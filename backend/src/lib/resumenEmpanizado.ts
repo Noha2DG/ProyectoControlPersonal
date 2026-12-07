@@ -14,7 +14,7 @@
 // ese día, la huella cambia y el día se recalcula solo la próxima vez que se pida (actualizarResumen).
 import { calcularLbHora } from "../../../frontend/src/utils/destajo.js";
 import { productoDe } from "../../../frontend/src/utils/empanizado.js";
-import { tiemposProduccion } from "./empanizado.ts";
+import { tiemposProduccion, HISTORICO_DESDE } from "./empanizado.ts";
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
@@ -163,8 +163,11 @@ export async function actualizarResumen(client: any, desde: string, hasta: strin
  * personas quedaron bajo la meta. Pone al día el resumen antes de leer (a lo sumo 3 días por llamada,
  * casi siempre 0 o 1: el de ayer).
  */
+// Desde el 23 nov 2026 (HISTORICO_DESDE), igual que la curva por hora de "Ver por hora" (usuario, 7 dic
+// 2026: el análisis compara contra lo normal, y lo normal tiene que ser el mismo en todas partes).
 export async function historial(client: any, fecha: string, destino: string, dias = 20, meta = 4) {
-  const desde = new Date(Date.parse(fecha) - 45 * 86400000).toISOString().slice(0, 10);
+  let desde = new Date(Date.parse(fecha) - 45 * 86400000).toISOString().slice(0, 10);
+  if (desde < HISTORICO_DESDE) desde = HISTORICO_DESDE;
   await actualizarResumen(client, desde, diaAnterior(fecha), { max: 3 });
   const filas: any[] = await client.$queryRawUnsafe(`
     SELECT DATE_FORMAT(Fecha, '%Y-%m-%d') AS f, Producto AS p,

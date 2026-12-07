@@ -742,7 +742,9 @@ function Produccion() {
       </div>
       {destino !== "LOCAL" && <PesoCarritos carritos={(datos?.carritos ?? []).filter(c => deDestino(c[1]))} />}
       {datos?.tiempos && <RitmoDelDia bandejas={bandejasDestino} productos={verProductos ? productos : null}
-        anterior={datos.anterior ? { fecha: datos.anterior.fecha, horas: datos.anterior.horas.filter(r => deDestino(r[0])) } : null}
+        enCurso={desde === hoyGT()}
+        anterior={datos.anterior ? { fecha: datos.anterior.fecha, horas: datos.anterior.horas.filter(r => deDestino(r[0])),
+          minutos: (datos.anterior.minutos ?? []).filter(r => deDestino(r[0])) } : null}
         historico={datos.historico?.dias ? { ...datos.historico, horas: datos.historico.horas.filter(r => deDestino(r[0])) } : null} />}
       {porPersona.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 mb-2">
@@ -824,7 +826,9 @@ function Produccion() {
   );
 }
 
-const AZUL_HIST = "#475569"; // slate-600: el histórico es referencia, no compite con el día
+// blue-600 (usuario, 7 dic 2026): en gris se confundía con la cuadrícula y con el día anterior. Azul =
+// el histórico (recta del promedio y columna "Prom." de "Ver por hora"); ámbar = el día.
+const AZUL_HIST = "#2563eb";
 const AMBAR = "#D97706"; // amber-600: el color de Empanizado; validado (contraste ≥ 3:1 sobre blanco)
 // Libras y ritmo por producto (usuario, 1 dic 2026): coco y plano por separado, y en venta local una
 // columna por cada producto pesado. El mapa clase → producto vive en utils/empanizado.js (lo comparte
@@ -896,7 +900,13 @@ function DifLibras({ hoy, antes }) {
 // Histórico por hora (promedio de los últimos 20 días trabajados) solo en "Ver por hora", sin mínimo
 // ni máximo (usuario, 5 dic 2026);
 // la banda y la línea punteada en la gráfica se quitaron (usuario, 5 dic 2026).
-function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = null }) {
+function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = null, enCurso = false }) {
+  // Día en curso: la hora en curso y el total se comparan contra el día anterior cortado al MISMO MINUTO
+  // de la última bandeja (usuario, 7 dic 2026: comparar la hora a medias contra la hora completa de ayer
+  // inflaba la diferencia). Día cerrado: días completos.
+  const corte = useMemo(() => (enCurso && bandejas.length ? bandejas.reduce((m, b) => (b[1].slice(11, 16) > m ? b[1].slice(11, 16) : m), "00:00") : null), [bandejas, enCurso]);
+  const antesHasta = (h = null) => (anterior?.minutos ?? []).reduce((t, [, m, g]) =>
+    t + ((h == null || Number(m.slice(0, 2)) === h) && (!corte || m <= corte) ? (g / 1000) * LB_POR_KG : 0), 0);
   const [hover, setHover] = useState(null);
   // El ancho del dibujo = el de la pantalla, en píxeles: así la letra no se encoge en pantallas chicas
   // (usuario, 26 nov 2026); solo se acorta la gráfica.
@@ -931,6 +941,13 @@ function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = 
   }, [bandejas, anterior, historico]);
   const hayAnterior = horas.some(x => x.ant);
   const diaAnterior = anterior?.fecha ? `${anterior.fecha.slice(8, 10)}/${anterior.fecha.slice(5, 7)}` : "";
+  // Promedio general (usuario, 7 dic 2026): UNA recta, no la curva por hora = todas las libras ÷ todas las
+  // personas-hora de los últimos días trabajados (ponderado, todas las horas del día).
+  const promGeneral = useMemo(() => {
+    const hs = historico?.horas ?? [];
+    const g = hs.reduce((t, r) => t + (Number(r[4]) || 0), 0), p = hs.reduce((t, r) => t + (Number(r[5]) || 0), 0);
+    return p > 0 ? ((g / 1000) * LB_POR_KG) / p : null;
+  }, [historico]);
   useEffect(() => {
     const el = caja.current;
     if (!el || typeof ResizeObserver === "undefined") return undefined;
@@ -942,7 +959,7 @@ function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = 
 
   // 230 px de alto (usuario, 3 dic 2026: con las barras de libras necesita un poco más que los 180 de antes).
   const W = anchoPx, H = 230, L = 34, R = 14, T = 20, B = 24;
-  const vals = horas.flatMap(x => [x.lbp, x.ant?.lbp, ...(productos ?? []).map(pr => x.prod[pr]?.lbp)]).filter(v => v != null);
+  const vals = [promGeneral, ...horas.flatMap(x => [x.lbp, x.ant?.lbp, ...(productos ?? []).map(pr => x.prod[pr]?.lbp)])].filter(v => v != null);
   const bruto = Math.max(...vals) * 1.15;
   const paso = [1, 2, 2.5, 5, 10, 20, 25, 50].find(s => bruto / s <= 3) ?? 100;
   const tope = Math.ceil(bruto / paso) * paso;
@@ -1017,6 +1034,12 @@ function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = 
               día anterior ({diaAnterior})
             </span>
           </>)}
+          {promGeneral != null && (
+            <span className="flex items-center gap-1.5">
+              <svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke={AZUL_HIST} strokeWidth="1.5" strokeDasharray="5 4" strokeOpacity="0.7" /></svg>
+              promedio {historico.dias} días
+            </span>
+          )}
         </span>
       </div>
       <div ref={caja} className="relative" onMouseLeave={() => setHover(null)}>
@@ -1055,6 +1078,13 @@ function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = 
               </g>
             );
           })}
+          {promGeneral != null && (
+            <g>
+              <line x1={L} x2={W - R} y1={Y(promGeneral)} y2={Y(promGeneral)} stroke={AZUL_HIST} strokeWidth="1.5" strokeDasharray="5 4" strokeOpacity="0.7" />
+              <text x={W - R - 2} y={Y(promGeneral) - 5} textAnchor="end" fontSize="10.5" fontWeight="700" fill={AZUL_HIST} fillOpacity="0.7"
+                stroke="#fff" strokeWidth="3" paintOrder="stroke">Promedio {historico.dias} días · {kg(promGeneral)}</text>
+            </g>
+          )}
           {/* Día anterior debajo de la de hoy: gris, sin etiquetas fijas (los valores, en "Ver por hora"). */}
           <path d={dAnt} fill="none" stroke={GRIS_ANT} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
           {horas.map((x, i) => x.ant != null && (
@@ -1099,14 +1129,16 @@ function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = 
                 {historico && (x.hist ? <td className="text-right pl-4" style={{ color: AZUL_HIST }}>{kg(x.hist.prom)}</td>
                   : <td className="text-right pl-4 text-stone-300">—</td>)}
                 {hayAnterior && <><td className="text-right text-stone-500 pl-4">{x.ant ? kg(x.ant.lb) : "—"}</td><td className="text-right text-stone-500">{x.ant ? kg(x.ant.lbp) : "—"}</td>
-                  <td className="text-right pl-4"><DifLibras hoy={x.b ? x.lb : null} antes={x.ant?.lb ?? null} /></td></>}</tr>
+                  <td className="text-right pl-4"><DifLibras hoy={x.b ? x.lb : null} antes={corte && x.h === Number(corte.slice(0, 2)) && anterior?.minutos?.length ? antesHasta(x.h) : x.ant?.lb ?? null} /></td></>}</tr>
             ))}
           </tbody>
           {/* Comparación de libras a la MISMA hora: solo las horas que este día ya tiene (usuario, 27 nov 2026). */}
           {hayAnterior && (() => {
             const con = horas.filter(x => x.b);
             if (!con.length) return null;
-            const hoy = con.reduce((t, x) => t + x.lb, 0), antes = con.reduce((t, x) => t + (x.ant?.lb ?? 0), 0);
+            const hoy = con.reduce((t, x) => t + x.lb, 0);
+            // Ayer: al mismo minuto si el día va en curso; completo si ya cerró.
+            const antes = anterior?.minutos?.length ? antesHasta() : con.reduce((t, x) => t + (x.ant?.lb ?? 0), 0);
             // Promedios del total, PONDERADOS (usuario, 5 dic 2026): libras ÷ personas sumando las horas
             // que este día ya tiene; el histórico y el día anterior, sobre esas mismas horas.
             const pHoy = con.reduce((t, x) => t + x.personas, 0);
@@ -1114,7 +1146,7 @@ function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = 
             const gH = con.reduce((t, x) => t + (x.hist?.g ?? 0), 0), pH = con.reduce((t, x) => t + (x.hist?.p ?? 0), 0);
             return (
               <tfoot><tr className="border-t-2 border-stone-300 font-semibold">
-                <td className="py-1" colSpan={2}>Total hasta las {etiqueta(con[con.length - 1].h + 1)}</td>
+                <td className="py-1" colSpan={2}>{corte ? `Total hasta las ${corte}` : "Total del día"}</td>
                 <td className="text-right pl-4">{kg(hoy)}</td><td className="text-right">{pHoy ? kg(hoy / pHoy) : "—"}</td>
                 {historico && <td className="text-right pl-4" style={{ color: AZUL_HIST }}>{pH ? kg((gH / 1000) * LB_POR_KG / pH) : "—"}</td>}
                 <td className="text-right pl-4 text-stone-500">{kg(antes)}</td><td className="text-right text-stone-500">{pAnt ? kg(antes / pAnt) : "—"}</td>

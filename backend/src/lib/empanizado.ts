@@ -556,7 +556,14 @@ export async function ritmoAnterior(client: any, fecha: string) {
            COUNT(DISTINCT PersonaCodigo) AS p, COUNT(*) AS b
       FROM Pesada WHERE Modo = 'EMPANIZADO' AND Anulada = 0 AND PersonaCodigo IS NOT NULL AND FechaProduccion = ?
      GROUP BY d, h`, u.f);
-  return { fecha: u.f, horas: rows.map(r => [r.d, Number(r.h), Number(r.g), Number(r.p), Number(r.b)]) };
+  // Libras por minuto (usuario, 7 dic 2026): para comparar un día en curso contra el anterior cortado al
+  // MISMO MINUTO (no a la hora completa, que inflaba la diferencia). ~700 filas por destino.
+  const mins: any[] = await client.$queryRawUnsafe(`
+    SELECT COALESCE(Destino, 'EXPORTACION') AS d, DATE_FORMAT(CreadoEn, '%H:%i') AS m, SUM(PesoNetoG) AS g
+      FROM Pesada WHERE Modo = 'EMPANIZADO' AND Anulada = 0 AND PersonaCodigo IS NOT NULL AND FechaProduccion = ?
+     GROUP BY d, m`, u.f);
+  return { fecha: u.f, horas: rows.map(r => [r.d, Number(r.h), Number(r.g), Number(r.p), Number(r.b)]),
+    minutos: mins.map(r => [r.d, String(r.m), Number(r.g)]) };
 }
 
 // Ritmo histórico por hora (usuario, 5 dic 2026): promedio PONDERADO de libras por persona a cada hora
@@ -574,7 +581,9 @@ const cacheDiaHist = new Map<string, { en: number; filas: { d: string; h: number
 // No cuenta antes del 23 nov 2026 (usuario, 5 dic 2026): ese día Empanizado arrancó en firme; las
 // semanas de arranque (12–17 nov, < 3 lb por persona-hora) bajaban el promedio. Con 20 días después
 // del 23 nov, esta fecha deja de importar.
-const DIAS_HISTORICO = 20, VENTANA_HISTORICO = 45, HISTORICO_DESDE = "2026-11-23";
+// historial() (resumenEmpanizado.ts) usa el mismo piso: el Análisis del día compara contra estos días.
+const DIAS_HISTORICO = 20, VENTANA_HISTORICO = 45;
+export const HISTORICO_DESDE = "2026-11-23";
 export async function ritmoHistorico(client: any, fecha: string) {
   const dias = DIAS_HISTORICO, ventana = VENTANA_HISTORICO;
   const base = new Date(`${fecha}T12:00:00Z`);
