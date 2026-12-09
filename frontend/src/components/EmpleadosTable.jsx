@@ -1,8 +1,9 @@
 import { useColWidths, useOrden, ordenarFilas, Th, Colgroup } from "./ResizableTh.jsx";
 
-const COL_DEFAULTS = { codigo: 110, nombre: 220, ingreso: 110, baja: 110, sexo: 90, civil: 130, dpi: 150, etalent: 110, estado: 100, acciones: 130 };
+const COL_DEFAULTS = { codigo: 110, nombre: 220, ingreso: 110, baja: 110, bajaPor: 150, sexo: 90, civil: 130, dpi: 150, etalent: 110, estado: 100, acciones: 130 };
 const BASE_COLS = ["codigo", "nombre", "ingreso", "sexo", "civil", "dpi", "etalent", "estado"];
-const BAJA_COLS = ["codigo", "nombre", "ingreso", "baja", "sexo", "civil", "dpi", "etalent", "estado"];
+// Pestaña Baja (8 dic 2026, pedido del usuario): quién dio la baja en vez de Sexo y Estado Civil.
+const BAJA_COLS = ["codigo", "nombre", "ingreso", "baja", "bajaPor", "dpi", "etalent", "estado"];
 
 const fmt =(dateStr) => {
   if (!dateStr) return "-";
@@ -15,11 +16,15 @@ const fmt =(dateStr) => {
 
 export default function EmpleadosTable({ empleados, loading, isAdmin, onEdit, onBaja, onReactivar, mostrarBaja }) {
   const [widths, startResize] = useColWidths("empleados", COL_DEFAULTS);
-  const [orden, alternarOrden] = useOrden();
+  const [ordenElegido, alternarOrden] = useOrden();
+  // En la pestaña Baja, sin orden elegido, la baja más reciente va primero (8 dic 2026, pedido del
+  // usuario). Se pasa también a los encabezados para que la flecha de F. Baja lo muestre.
+  const orden = ordenElegido ?? (mostrarBaja ? { key: "baja", dir: "desc" } : null);
   // DPI se compara como número: son 13 dígitos y como texto se ordenaría raro con los
   // registros incompletos (0 o vacío).
   const filas = ordenarFilas(empleados, orden, {
     codigo: e => e.Codigo, nombre: e => e.NombreCompleto, ingreso: e => e.FechaIngreso, baja: e => e.FechaBaja,
+    bajaPor: e => e.BajaRegistradaPor ?? "",
     sexo: e => e.Sexo, civil: e => e.EstadoCivil, dpi: e => Number(e.DPI) || null,
     etalent: e => e.CodigoEtalent, estado: e => e.Estado,
   });
@@ -53,8 +58,9 @@ export default function EmpleadosTable({ empleados, loading, isAdmin, onEdit, on
               <Th width={widths.nombre} onResizeStart={startResize("nombre")} sortKey="nombre" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">Nombre Completo</Th>
               <Th width={widths.ingreso} onResizeStart={startResize("ingreso")} sortKey="ingreso" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">F. Ingreso</Th>
               {mostrarBaja && <Th width={widths.baja} onResizeStart={startResize("baja")} sortKey="baja" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">F. Baja</Th>}
-              <Th width={widths.sexo} onResizeStart={startResize("sexo")} sortKey="sexo" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">Sexo</Th>
-              <Th width={widths.civil} onResizeStart={startResize("civil")} sortKey="civil" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">Estado Civil</Th>
+              {mostrarBaja && <Th width={widths.bajaPor} onResizeStart={startResize("bajaPor")} sortKey="bajaPor" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">Dio de baja</Th>}
+              {!mostrarBaja && <Th width={widths.sexo} onResizeStart={startResize("sexo")} sortKey="sexo" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">Sexo</Th>}
+              {!mostrarBaja && <Th width={widths.civil} onResizeStart={startResize("civil")} sortKey="civil" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">Estado Civil</Th>}
               <Th width={widths.dpi} onResizeStart={startResize("dpi")} sortKey="dpi" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">DPI</Th>
               <Th width={widths.etalent} onResizeStart={startResize("etalent")} sortKey="etalent" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-left">Etalent</Th>
               <Th width={widths.estado} onResizeStart={startResize("estado")} sortKey="estado" orden={orden} onOrdenar={alternarOrden} className="px-4 py-3 text-center">Estado</Th>
@@ -68,8 +74,13 @@ export default function EmpleadosTable({ empleados, loading, isAdmin, onEdit, on
                 <td className="px-4 py-3 font-medium text-gray-900">{emp.NombreCompleto}</td>
                 <td className="px-4 py-3 text-gray-600">{fmt(emp.FechaIngreso)}</td>
                 {mostrarBaja && <td className="px-4 py-3 text-gray-600">{fmt(emp.FechaBaja)}</td>}
-                <td className="px-4 py-3 text-gray-600">{emp.Sexo || "-"}</td>
-                <td className="px-4 py-3 text-gray-600">{emp.EstadoCivil || "-"}</td>
+                {mostrarBaja && (
+                  <td className="px-4 py-3 text-gray-600 truncate" title={emp.BajaMotivo ? `Motivo: ${emp.BajaMotivo}` : undefined}>
+                    {emp.BajaRegistradaPor || "-"}
+                  </td>
+                )}
+                {!mostrarBaja && <td className="px-4 py-3 text-gray-600">{emp.Sexo || "-"}</td>}
+                {!mostrarBaja && <td className="px-4 py-3 text-gray-600">{emp.EstadoCivil || "-"}</td>}
                 <td className="px-4 py-3 font-mono text-gray-600">{emp.DPI > 0 ? emp.DPI : "-"}</td>
                 <td className="px-4 py-3 text-gray-600">{emp.CodigoEtalent || "-"}</td>
                 <td className="px-4 py-3 text-center">

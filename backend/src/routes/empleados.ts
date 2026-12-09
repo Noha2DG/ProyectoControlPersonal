@@ -79,8 +79,20 @@ function mapRow(row: any) {
 // GET /api/empleados
 router.get("/", async (_req: Request, res: Response) => {
   try {
+    // Quién dio la baja y por qué (8 dic 2026, para la pestaña Baja): de su ÚLTIMA baja, y solo si
+    // hoy está de baja — un recontratado conserva sus bajas viejas en la tabla. Un solo JOIN contra la
+    // última baja de cada código, no una subconsulta por empleado. Las columnas del derivado no
+    // repiten nombres de Empleados (BajaCodigo), porque SELECT_CAMPOS va sin prefijo de tabla.
     const rows: any[] = await prisma.$queryRawUnsafe(`
-      SELECT ${SELECT_CAMPOS} FROM Empleados ORDER BY NombreCompleto ASC
+      SELECT ${SELECT_CAMPOS},
+        CASE WHEN Estado = 'Baja' THEN ub.BajaRegistradaPor END AS BajaRegistradaPor,
+        CASE WHEN Estado = 'Baja' THEN ub.BajaMotivo END AS BajaMotivo
+      FROM Empleados
+      LEFT JOIN (
+        SELECT b.Codigo AS BajaCodigo, b.RegistradoPor AS BajaRegistradaPor, b.Motivo AS BajaMotivo
+          FROM Bajas b JOIN (SELECT Codigo, MAX(id) AS id FROM Bajas GROUP BY Codigo) u ON u.id = b.id
+      ) ub ON ub.BajaCodigo = Empleados.Codigo
+      ORDER BY NombreCompleto ASC
     `);
     res.json(rows.map(mapRow));
   } catch (err: any) {
