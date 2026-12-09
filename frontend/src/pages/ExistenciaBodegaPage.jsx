@@ -47,7 +47,9 @@ function FiltroBusqueda({ valor, onChange, opciones, placeholder, anchoClase = "
   const [abierto, setAbierto] = useState(false);
   const [resaltado, setResaltado] = useState(-1);
   const q = valor.trim().toLowerCase();
-  const sugerencias = q ? opciones.filter(o => o.toLowerCase().includes(q)).slice(0, 12) : opciones.slice(0, 12);
+  // Sin tope: la lista ya tiene su propio scroll (max-h-56). Antes se cortaba en 12 y las clases,
+  // clientes o tallas que quedaban después en orden alfabético no aparecían si no se escribían.
+  const sugerencias = q ? opciones.filter(o => o.toLowerCase().includes(q)) : opciones;
 
   const seleccionar = (v) => { onChange(v); setAbierto(false); setResaltado(-1); };
 
