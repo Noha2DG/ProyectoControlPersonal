@@ -11,7 +11,31 @@ import { fmtFechaHoraLarga, fmtDia } from "../utils/fecha.js";
 // piso se lee lo que se tiene enfrente sin saber de qué tipo es.
 const esCorrelativoMaster = (v) => /^E?\d+$/i.test(v.trim());
 
-export default function ConsultarEtiquetaModal({ onCerrar }) {
+// Botón para saltar al polín (usuario, 9 dic 2026). Solo abre el panel del polín: las reglas de qué se
+// puede tocar ya viven ahí y en el backend (ubicado = sellado, sin escanear ni reabrir; cerrado sin
+// posición = se puede reabrir; abierto = escanear y quitar). El texto solo adelanta lo que se va a encontrar.
+function BotonIrAPallet({ codigo, estatus, posicion, onClick }) {
+  const sellado = posicion != null;
+  const texto = sellado ? `Ver polín ${codigo}` : estatus === "Abierto" ? `Ir al polín ${codigo} para editarlo`
+    : estatus === "Cerrado" ? `Ir al polín ${codigo} (se puede reabrir)` : `Ver polín ${codigo}`;
+  return (
+    <div className="space-y-1">
+      <button onClick={onClick}
+        className="w-full px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition">
+        {texto}
+      </button>
+      {sellado && (
+        <p className="text-xs text-gray-500 text-center">
+          Ubicado en <span className="font-mono">{posicion}</span>: se puede ver, pero no modificar hasta des-ubicarlo.
+        </p>
+      )}
+    </div>
+  );
+}
+
+// onAbrirPallet(palletId) es opcional: lo pasa la pantalla que sabe abrir el panel del polín
+// (Bodega — Pallets). Sin él, el modal solo consulta.
+export default function ConsultarEtiquetaModal({ onCerrar, onAbrirPallet }) {
   const [valor, setValor] = useState("");
   const [buscando, setBuscando] = useState(false);
   const [resultado, setResultado] = useState(null);   // etiqueta (master)
@@ -142,6 +166,11 @@ export default function ConsultarEtiquetaModal({ onCerrar }) {
                   {pallet.CerradoEn && <p>Cerrado por {pallet.CerradoPor || "-"} · {fmtFechaHoraLarga(pallet.CerradoEn)}</p>}
                 </div>
 
+                {onAbrirPallet && (
+                  <BotonIrAPallet codigo={pallet.Codigo} estatus={pallet.Estatus} posicion={pallet.PosicionCodigo}
+                    onClick={() => onAbrirPallet(pallet.PalletId)} />
+                )}
+
                 <button onClick={buscarOtra} className="text-xs text-blue-600 hover:text-blue-800 underline">Consultar otro</button>
               </div>
             );
@@ -211,6 +240,11 @@ export default function ConsultarEtiquetaModal({ onCerrar }) {
                   <p className="font-semibold text-green-800">Todavía no se ha escaneado en bodega</p>
                 )}
               </div>
+
+              {onAbrirPallet && resultado.Master && (
+                <BotonIrAPallet codigo={resultado.Master.PalletCodigo} estatus={resultado.Master.PalletEstatus}
+                  posicion={resultado.Master.PosicionCodigo} onClick={() => onAbrirPallet(resultado.Master.PalletId)} />
+              )}
 
               {/* "Salido" lo pone la confirmación de la remisión; antes de eso la caja solo está
                   apartada en un borrador y físicamente sigue en bodega. */}

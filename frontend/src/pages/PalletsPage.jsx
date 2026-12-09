@@ -917,7 +917,8 @@ export default function PalletsPage() {
       </div>
 
       {modalNuevo && <ModalNuevoPallet origenes={origenes} bodegas={bodegas} onCrear={handleCrear} onClose={() => setModalNuevo(false)} />}
-      {mostrarConsulta && <ConsultarEtiquetaModal onCerrar={() => setMostrarConsulta(false)} />}
+      {mostrarConsulta && <ConsultarEtiquetaModal onCerrar={() => setMostrarConsulta(false)}
+        onAbrirPallet={id => { setMostrarConsulta(false); setPanelId(id); }} />}
 
       {panelId != null && (
         <PanelEscaneo palletId={panelId} onClose={() => { setPanelId(null); fetchPallets(); }} onCambio={fetchPallets} />
