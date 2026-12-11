@@ -815,6 +815,8 @@ export default function PalletsPage() {
           <option value="">Todos los estatus</option>
           <option value="Abierto">Abierto</option>
           <option value="Cerrado">Cerrado</option>
+          <option value="Despachado">Despachado</option>
+          <option value="Cancelado">Cancelado</option>
         </select>
         <input type="date" value={filtroFecha} onChange={e => setFiltroFecha(e.target.value)}
           disabled={!!busquedaPallet.trim()} title={busquedaPallet.trim() ? "Al buscar un polín se busca en todas las fechas" : undefined}
