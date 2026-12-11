@@ -89,14 +89,17 @@ export async function faltasEnDias(dias: string[], db: any = prisma, codigo?: st
        WHERE Fecha < ? AND FechaFin >= ? AND codigoPermiso <> ? ${codigo ? "AND CodigoEmpleado = ?" : ""}`,
       hasta, desde, TIPO_AUSENTE, ...args),
   ]);
-  const marco = new Set(marcas.map(m => `${m.Codigo}|${m.Dia}`));
+  // La base compara códigos sin distinguir mayúsculas (chi0001 en Empleados marca como CHI0001 en el
+  // kiosco); aquí en JS hay que normalizar igual o esa persona sale con faltas todos los días.
+  const llave = (c: string) => String(c).trim().toUpperCase();
+  const marco = new Set(marcas.map(m => `${llave(m.Codigo)}|${m.Dia}`));
   const permisosDe = new Map<string, { F: string; FF: string }[]>();
-  for (const p of permisos) permisosDe.set(p.Codigo, [...(permisosDe.get(p.Codigo) ?? []), p]);
+  for (const p of permisos) permisosDe.set(llave(p.Codigo), [...(permisosDe.get(llave(p.Codigo)) ?? []), p]);
 
   return emps.map(e => {
-    const perm = permisosDe.get(e.Codigo) ?? [];
+    const perm = permisosDe.get(llave(e.Codigo)) ?? [];
     const faltas = dias.filter(d =>
-      d >= e.Desde && !marco.has(`${e.Codigo}|${d}`) && !perm.some(p => p.F <= d && p.FF >= d));
+      d >= e.Desde && !marco.has(`${llave(e.Codigo)}|${d}`) && !perm.some(p => p.F <= d && p.FF >= d));
     return { Codigo: e.Codigo, Nombre: e.Nombre, Area: e.Area ?? null, Faltas: faltas };
   });
 }
