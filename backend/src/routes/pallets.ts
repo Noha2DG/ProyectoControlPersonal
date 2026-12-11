@@ -114,8 +114,16 @@ export async function quitarMasterDePallet(tx: any, palletId: number, masterId: 
     return { ok: true, Accion: "Eliminado", MasterId: masterId, PalletOrigen: null as string | null };
   }
 
-  // Vuelve como EnBodega: su polín de origen está Abierto (es el único desde el que se pudo
-  // haber movido), así que ahí las cajas son carga normal del polín.
+  // Vuelve como EnBodega, pero SOLO a un origen que siga Abierto. Antes se suponía que siempre lo
+  // estaba, y no es así: el origen pudo vaciarse con el traslado y después cancelarse, cerrarse,
+  // ubicarse o despacharse. El 11 dic 2026, E124583 volvió así a T0461, que estaba Cancelado, y quedó
+  // una caja en un polín que no se puede tocar. Si el origen ya no está abierto, la caja se pasa con
+  // "+ Master de otro Pallet" al polín donde de verdad va.
+  if (trasladoRows[0].PalletOrigenEstatus !== "Abierto") {
+    throw new ErrorNegocio(400,
+      `Esta caja vino del polín ${trasladoRows[0].PalletOrigenCodigo}, que ya está ${String(trasladoRows[0].PalletOrigenEstatus).toLowerCase()}: no puede volver ahí. ` +
+      `Pásala al polín donde va con "+ Master de otro Pallet" desde ese polín.`);
+  }
   const origenId = Number(trasladoRows[0].PalletOrigenId);
   await tx.$executeRaw`UPDATE Masters SET PalletId = ${origenId}, Estatus = 'EnBodega' WHERE MasterId = ${masterId}`;
   await tx.$executeRaw`
@@ -505,9 +513,9 @@ router.post("/:id/escanear", requireAuth, requirePerm("bodega", "escanear"), asy
             throw new ErrorNegocio(403,
               `El polín ${yaEscaneado.PalletCodigo} está ${String(yaEscaneado.PalletEstatus).toLowerCase()} — mover cajas de un polín sellado requiere el permiso "trasladar" de Bodega.`);
           }
-          if (yaEscaneado.PalletEstatus === "Cancelado") {
-            throw new ErrorNegocio(400, `El polín ${yaEscaneado.PalletCodigo} está cancelado — sus cajas no se pueden mover.`);
-          }
+          // Un polín Cancelado no debería tener cajas. Si alguna quedó ahí (11 dic 2026: un traslado
+          // deshecho regresó E124583 a T0461 cancelado), sacarla es justo la corrección, así que se
+          // permite. Antes se bloqueaba y la caja quedaba atrapada.
         }
 
         // Traslado: se MUEVE la fila, no se inserta una nueva. El master ya está contado en el techo
