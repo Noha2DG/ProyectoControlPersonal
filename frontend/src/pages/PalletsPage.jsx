@@ -544,9 +544,12 @@ function PanelEscaneo({ palletId, onClose, onCambio }) {
                               <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${TIPO_MOV_BADGE[m.Tipo] || "bg-gray-100 text-gray-600"}`}>{m.Tipo}</span>
                             </td>
                             <td className="px-3 py-2 font-mono">{m.Correlativo || "-"}</td>
-                            {/* "De": posición de la que salió, o el otro pallet si vino por traslado/devolución. */}
-                            <td className="px-3 py-2 font-mono whitespace-nowrap">{m.PosicionOrigen || (m.PalletOrigenCodigo ? `Pallet ${m.PalletOrigenCodigo}` : "-")}</td>
-                            <td className="px-3 py-2 font-mono whitespace-nowrap">{m.PosicionDestino || (m.RemisionFolio ? `Remisión ${m.RemisionFolio}` : "-")}</td>
+                            {/* "De": posición de la que salió, o el otro pallet si vino por traslado/devolución.
+                                Si la caja SALIÓ de este polín a otro (m.Sale), "De" es este polín y "A" el otro. */}
+                            <td className="px-3 py-2 font-mono whitespace-nowrap">{m.PosicionOrigen || (m.Sale ? "Este polín" : m.PalletOrigenCodigo ? `Pallet ${m.PalletOrigenCodigo}` : "-")}</td>
+                            <td className={`px-3 py-2 font-mono whitespace-nowrap ${m.Sale ? "font-semibold text-amber-700" : ""}`}>
+                              {m.Sale ? `Pallet ${m.PalletDestinoCodigo}` : m.PosicionDestino || (m.RemisionFolio ? `Remisión ${m.RemisionFolio}` : "-")}
+                            </td>
                             <td className="px-3 py-2 whitespace-nowrap">{m.Usuario || "-"}</td>
                             <td className="px-3 py-2 text-gray-500">{m.Motivo || "-"}</td>
                           </tr>

@@ -247,24 +247,34 @@ router.get("/:id", requireAuth, requirePerm("bodega", "ver"), async (req: Reques
 // (MovimientosBodega) registró para él, del más viejo al más nuevo. A diferencia de
 // /bodega-fisica/movimientos (reciente y global, para el panel de la bodega física), esto es
 // histórico completo y acotado a un solo pallet — pensado para el panel "Ver" de Pallets.
+// Incluye también lo que SALIÓ del polín hacia otro (PalletOrigenId = este): antes solo se veía lo que
+// llegaba, y un polín vaciado por consolidación salía "Sin movimientos" aunque /DELETE lo frenara por
+// tener kardex (usuario, 11 dic 2026, RP0197 → T0781). Sale = la caja se fue de este polín a otro.
+// Dos consultas con UNION y no un OR: con el OR MariaDB no usa índice y recorre el kardex entero.
 router.get("/:id/movimientos", requireAuth, requirePerm("bodega", "ver"), async (req: Request, res: Response) => {
   try {
     const palletId = Number(req.params.id);
     const rows: any[] = await prisma.$queryRaw`
       SELECT mb.MovimientoId, mb.Tipo, mb.Fecha, mb.Usuario, mb.Motivo,
              poO.Codigo AS PosicionOrigen, poD.Codigo AS PosicionDestino,
-             po2.Codigo AS PalletOrigenCodigo, r.Folio AS RemisionFolio,
-             CONCAT('E', m.EtiquetaId) AS Correlativo
-      FROM MovimientosBodega mb
+             po2.Codigo AS PalletOrigenCodigo, pd.Codigo AS PalletDestinoCodigo, r.Folio AS RemisionFolio,
+             CONCAT('E', m.EtiquetaId) AS Correlativo,
+             (mb.PalletId <> ${palletId}) AS Sale
+      FROM (
+        SELECT MovimientoId FROM MovimientosBodega WHERE PalletId = ${palletId}
+        UNION
+        SELECT MovimientoId FROM MovimientosBodega WHERE PalletOrigenId = ${palletId}
+      ) ids
+      JOIN MovimientosBodega mb ON mb.MovimientoId = ids.MovimientoId
       LEFT JOIN Masters m ON mb.MasterId = m.MasterId
       LEFT JOIN Remisiones r ON mb.RemisionId = r.RemisionId
       LEFT JOIN Posiciones poO ON mb.PosicionOrigenId = poO.PosicionId
       LEFT JOIN Posiciones poD ON mb.PosicionDestinoId = poD.PosicionId
       LEFT JOIN Pallets po2 ON mb.PalletOrigenId = po2.PalletId
-      WHERE mb.PalletId = ${palletId}
+      LEFT JOIN Pallets pd ON mb.PalletId = pd.PalletId
       ORDER BY mb.MovimientoId ASC
     `;
-    res.json(rows.map(r => ({ ...r, MovimientoId: Number(r.MovimientoId) })));
+    res.json(rows.map(r => ({ ...r, MovimientoId: Number(r.MovimientoId), Sale: Boolean(Number(r.Sale)) })));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
