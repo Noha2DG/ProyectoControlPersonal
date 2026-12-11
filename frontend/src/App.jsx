@@ -30,6 +30,7 @@ import ImportacionesPage from "./pages/ImportacionesPage.jsx";
 import BasculasPage from "./pages/BasculasPage.jsx";
 import PesajeBasculaPage from "./pages/PesajeBasculaPage.jsx";
 import EmpleadosTable from "./components/EmpleadosTable.jsx";
+import BotonSalir from "./components/BotonSalir.jsx";
 import { exportarEmpleados } from "./utils/exportExcel.js";
 import EmpleadoModal from "./components/EmpleadoModal.jsx";
 import BajaModal from "./components/BajaModal.jsx";
@@ -399,12 +400,7 @@ function Dashboard({ inicio }) {
                 {badge.label}
               </span>
             </div>
-            <button onClick={logout} title="Cerrar sesión"
-              className="text-blue-200 hover:text-white text-sm transition p-1.5 rounded-lg hover:bg-blue-600">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-              </svg>
-            </button>
+            <BotonSalir onSalir={logout} />
           </div>
         </div>
       </header>
