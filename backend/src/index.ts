@@ -195,8 +195,8 @@ app.listen(PORT, () => {
   ejecutarVencidas();
   setInterval(ejecutarVencidas, INTERVALO_BARRIDO_MS);
 
-  // Baja automática por 3 días hábiles sin marcar (lib/bajaAutomatica.ts): corre una sola vez al
-  // día, de madrugada, y solo si BAJA_AUTOMATICA=1 (el .env local apunta a producción).
+  // Baja automática por 3 faltas en el mes (lib/bajaAutomatica.ts): corre una sola vez al
+  // día, entre las 2 y las 5 am, y solo si BAJA_AUTOMATICA=1 (el .env local apunta a producción).
   const ejecutarBajaAutomatica = () =>
     reintentar(() => barridoBajaAutomatica(), 3, 2000).catch(err =>
       console.error("Baja automática falló:", err.message)

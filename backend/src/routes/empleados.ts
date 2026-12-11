@@ -4,7 +4,7 @@ import prisma from "../lib/prisma.ts";
 import { requirePerm } from "../middleware/auth.ts";
 import { cerrarMesaPorBaja } from "../lib/mesaAsignacion.ts";
 import { cerrarPosicionPorBaja } from "../lib/posicionEmpanizado.ts";
-import { cerrarTransferenciasPorBaja } from "../lib/transferenciasReglas.ts";
+import { cerrarTransferenciasPorBaja, cerrarCicloKioscoPorBaja } from "../lib/transferenciasReglas.ts";
 
 function getOperador(req: Request): string {
   try {
@@ -254,20 +254,25 @@ router.delete("/:codigo", requirePerm("empleados", "baja"), async (req: Request,
       }
     }
 
-    await prisma.$executeRaw`
-      UPDATE Empleados
-      SET Estado = 'Baja', FechaBaja = ${fechaBaja}
-      WHERE Codigo = ${codigo}
-    `;
-    await prisma.$executeRaw`
-      INSERT INTO Bajas (Codigo, FechaBaja, Motivo, Recontratable, Observaciones, RegistradoPor)
-      VALUES (${codigo}, ${fechaBaja}, ${Motivo || "Sin especificar"}, ${recontratable}, ${Observaciones || null}, ${operador})
-    `;
-    // Si estaba en una mesa de pelado, la fecha de baja es su último día ahí. Al recontratarla no
-    // vuelve sola a ninguna mesa: la supervisora la asigna de nuevo.
-    await cerrarMesaPorBaja(prisma, codigo, fechaBaja);
-    await cerrarPosicionPorBaja(prisma, codigo, fechaBaja); // y su posición en Empanizado
-    await cerrarTransferenciasPorBaja(prisma, codigo);      // y su área abierta, si quedó alguna
+    // Todo en una transacción: la baja y lo que se le cierra van juntos (y cerrarCicloKioscoPorBaja
+    // necesita la misma conexión para LAST_INSERT_ID).
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`
+        UPDATE Empleados
+        SET Estado = 'Baja', FechaBaja = ${fechaBaja}
+        WHERE Codigo = ${codigo}
+      `;
+      await tx.$executeRaw`
+        INSERT INTO Bajas (Codigo, FechaBaja, Motivo, Recontratable, Observaciones, RegistradoPor)
+        VALUES (${codigo}, ${fechaBaja}, ${Motivo || "Sin especificar"}, ${recontratable}, ${Observaciones || null}, ${operador})
+      `;
+      // Si estaba en una mesa de pelado, la fecha de baja es su último día ahí. Al recontratarla no
+      // vuelve sola a ninguna mesa: la supervisora la asigna de nuevo.
+      await cerrarMesaPorBaja(tx, codigo, fechaBaja);
+      await cerrarPosicionPorBaja(tx, codigo, fechaBaja); // y su posición en Empanizado
+      await cerrarTransferenciasPorBaja(tx, codigo);      // y su área abierta, si quedó alguna
+      await cerrarCicloKioscoPorBaja(tx, codigo, operador); // y su ciclo de kiosco (Entrada sin Salida)
+    }, { timeout: 30_000 });
     res.json({ ok: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

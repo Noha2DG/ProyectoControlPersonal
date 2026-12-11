@@ -67,11 +67,11 @@ function EmpleadoAutocomplete({ empleados, value, onSelect }) {
   );
 }
 
-function PermisoModal({ permiso, empleados, tipos, onSave, onClose }) {
+function PermisoModal({ permiso, inicial, empleados, tipos, onSave, onClose }) {
   const isEdit = !!permiso;
   const [form, setForm] = useState(isEdit
     ? { CodigoEmpleado: permiso.CodigoEmpleado, codigoPermiso: permiso.codigoPermiso, Fecha: permiso.Fecha, FechaFin: permiso.FechaFin || permiso.Fecha, Observacion: permiso.Observacion || "" }
-    : { CodigoEmpleado: "", codigoPermiso: "", Fecha: hoyGT(), FechaFin: hoyGT(), Observacion: "" }
+    : { CodigoEmpleado: "", codigoPermiso: "", Fecha: hoyGT(), FechaFin: hoyGT(), Observacion: "", ...inicial }
   );
   const set = f => e => setForm(p => ({ ...p, [f]: e.target.value }));
 
@@ -167,6 +167,66 @@ function PermisoModal({ permiso, empleados, tipos, onSave, onClose }) {
   );
 }
 
+const fechaCorta = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+
+// Faltas del mes en curso con la misma cuenta de la baja automática (backend lib/bajaAutomatica.ts):
+// al llegar a 3 en el mes la persona queda de baja en el barrido de las 2 am. Sirve para que RRHH
+// cargue el permiso o las vacaciones ANTES de esa hora; tocar una fecha abre "Nuevo Permiso" con
+// la persona y ese día puestos.
+function FaltasDelMes({ datos, puedeCrear, onPermiso }) {
+  const [verTodas, setVerTodas] = useState(false);
+  if (!datos) return null;
+  const limite = datos.faltasParaBaja;
+  const conRiesgo = datos.empleados.filter(e => e.Faltas.length >= limite - 1);
+  const lista = (verTodas ? datos.empleados : conRiesgo)
+    .slice().sort((a, b) => b.Faltas.length - a.Faltas.length || a.Nombre.localeCompare(b.Nombre));
+  return (
+    <div className="bg-white rounded-xl shadow mb-4 p-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-2">
+        <h2 className="text-sm font-semibold text-gray-800">Faltas del mes</h2>
+        <p className="text-xs text-gray-500">
+          Con {limite} faltas en el mes (lunes a sábado, sin permiso) la persona queda de baja a las 2 am.
+          "Ausente sin séptimo" cuenta como falta.
+        </p>
+        <button onClick={() => setVerTodas(v => !v)} className="ml-auto text-xs text-blue-600 hover:underline">
+          {verTodas ? `Solo ${limite - 1} o más faltas` : `Ver todas (${datos.empleados.length})`}
+        </button>
+      </div>
+      {lista.length === 0 ? (
+        <p className="text-sm text-gray-500">Nadie con {limite - 1} o más faltas este mes.</p>
+      ) : (
+        <ul className="divide-y divide-gray-100">
+          {lista.map(e => {
+            const baja = e.Faltas.length >= limite;
+            return (
+              <li key={e.Codigo} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-sm">
+                <span className={`w-16 text-center text-xs font-bold rounded-full px-2 py-0.5 ${
+                  baja ? "bg-red-100 text-red-700" : e.Faltas.length === limite - 1 ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-600"}`}>
+                  {e.Faltas.length} falta{e.Faltas.length !== 1 ? "s" : ""}
+                </span>
+                <span className="font-mono text-gray-700 w-20">{e.Codigo}</span>
+                <span className="text-gray-800 min-w-0 flex-1 truncate">{e.Nombre}</span>
+                <span className="text-xs text-gray-500 w-32 truncate">{e.Area || "—"}</span>
+                <span className="flex gap-1">
+                  {e.Faltas.map(d => puedeCrear ? (
+                    <button key={d} onClick={() => onPermiso(e.Codigo, d)} title="Registrar permiso para este día"
+                      className="text-xs font-mono border border-gray-300 rounded px-1.5 py-0.5 hover:bg-blue-50 hover:border-blue-400">
+                      {fechaCorta(d)}
+                    </button>
+                  ) : (
+                    <span key={d} className="text-xs font-mono border border-gray-200 rounded px-1.5 py-0.5">{fechaCorta(d)}</span>
+                  ))}
+                </span>
+                {baja && <span className="text-xs font-semibold text-red-600">Baja esta madrugada</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function PermisosPage() {
   const puedeCrear = usePuede("permisos", "crear");
   const puedeEditar = usePuede("permisos", "editar");
@@ -178,7 +238,8 @@ export default function PermisosPage() {
   const [tipos, setTipos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busqueda, setBusqueda] = useState("");
-  const [modal, setModal] = useState({ open: false, permiso: null });
+  const [modal, setModal] = useState({ open: false, permiso: null, inicial: null });
+  const [faltas, setFaltas] = useState(null);
   const [widths, startResize] = useColWidths("permisos", COL_DEFAULTS);
   const [orden, alternarOrden] = useOrden();
 
@@ -194,6 +255,12 @@ export default function PermisosPage() {
 
   useEffect(() => { fetchPermisos(); }, [fetchPermisos]);
 
+  const fetchFaltas = useCallback(() => {
+    fetch(`${API}/faltas-mes`, { headers: authHeader() }).then(r => r.json())
+      .then(d => { if (Array.isArray(d?.empleados)) setFaltas(d); }).catch(() => {});
+  }, []);
+  useEffect(() => { fetchFaltas(); }, [fetchFaltas]);
+
   useEffect(() => {
     fetch("/api/empleados", { headers: authHeader() }).then(r => r.json()).then(d => { if (Array.isArray(d)) setEmpleados(d.filter(e => e.Estado === "Activo")); });
     fetch("/api/tipos-permiso", { headers: authHeader() }).then(r => r.json()).then(d => { if (Array.isArray(d)) setTipos(d.filter(t => t.Activo)); });
@@ -206,14 +273,14 @@ export default function PermisosPage() {
       headers: { "Content-Type": "application/json", ...authHeader() },
       body: JSON.stringify(form),
     });
-    if (res.ok) { setModal({ open: false, permiso: null }); fetchPermisos(); }
+    if (res.ok) { setModal({ open: false, permiso: null, inicial: null }); fetchPermisos(); fetchFaltas(); }
     else { const e = await res.json(); alert("Error: " + e.error); }
   };
 
   const handleDelete = async (permiso) => {
     if (!confirm(`¿Eliminar el permiso de ${permiso.NombreCompleto}?`)) return;
     const res = await fetch(`${API}/${permiso.id}`, { method: "DELETE", headers: authHeader() });
-    if (res.ok) fetchPermisos();
+    if (res.ok) { fetchPermisos(); fetchFaltas(); }
     else { const e = await res.json(); alert("Error: " + e.error); }
   };
 
@@ -232,6 +299,8 @@ export default function PermisosPage() {
 
   return (
     <div>
+      <FaltasDelMes datos={faltas} puedeCrear={puedeCrear}
+        onPermiso={(codigo, dia) => setModal({ open: true, permiso: null, inicial: { CodigoEmpleado: codigo, Fecha: dia, FechaFin: dia } })} />
       <div className="flex flex-wrap gap-3 items-center mb-4">
         <div className="flex items-center gap-2">
           <label className="text-sm text-gray-600 font-medium">Desde:</label>
@@ -335,7 +404,7 @@ export default function PermisosPage() {
       )}
 
       {modal.open && (
-        <PermisoModal permiso={modal.permiso} empleados={empleados} tipos={tipos}
+        <PermisoModal permiso={modal.permiso} inicial={modal.inicial} empleados={empleados} tipos={tipos}
           onSave={handleSave} onClose={() => setModal({ open: false, permiso: null })} />
       )}
     </div>

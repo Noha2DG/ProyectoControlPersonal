@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import prisma from "../lib/prisma.ts";
 import { requireAuth, requirePerm } from "../middleware/auth.ts";
+import { faltasMesEnCurso } from "../lib/bajaAutomatica.ts";
 
 const router = Router();
 
@@ -33,6 +34,17 @@ const SELECT_PERMISO = `
 `;
 
 const ORDEN_NOMBRE = `ORDER BY CONCAT_WS(' ', e.PrimerNombre, e.SegundoNombre, e.PrimerApellido, e.SegundoApellido) ASC`;
+
+// GET /api/permisos/faltas-mes → faltas del mes en curso (de ayer para atrás) de cada activo con al
+//   menos una, con la misma cuenta de la baja automática (lib/bajaAutomatica.ts). RRHH la usa para
+//   cargar permisos ANTES del barrido de las 2 am: con 3 faltas la persona queda de baja.
+router.get("/faltas-mes", requireAuth, requirePerm("permisos", "ver"), async (_req: Request, res: Response) => {
+  try {
+    res.json(await faltasMesEnCurso());
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 // GET /api/permisos?fecha=YYYY-MM-DD[&hasta=YYYY-MM-DD] → vigentes en esa fecha o después;
 //   con "hasta" quedan acotados a los que se traslapan con el rango [fecha, hasta]

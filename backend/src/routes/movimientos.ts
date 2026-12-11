@@ -66,7 +66,9 @@ router.post("/registrar", async (req: Request, res: Response) => {
     `;
     if (!empleados.length) { res.status(404).json({ error: "Empleado no encontrado" }); return; }
     const emp = empleados[0];
-    if (emp.Estado !== "Activo") { res.status(400).json({ error: "Empleado no está activo" }); return; }
+    // La baja automática por faltas (lib/bajaAutomatica.ts) deja fuera a gente que sigue llegando:
+    // que el kiosco le diga a dónde ir en vez de un "no está activo" que parece falla del carnet.
+    if (emp.Estado !== "Activo") { res.status(400).json({ error: "Está dado de baja. Pase a Recursos Humanos." }); return; }
 
     // Si venía de una Entrada de un día calendario anterior (turno que cruzó
     // medianoche), primero la cierra y reabre en el día de hoy antes de decidir
