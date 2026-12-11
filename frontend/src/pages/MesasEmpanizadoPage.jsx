@@ -76,22 +76,19 @@ function Posiciones() {
   const ocupante = useMemo(() => new Map(posiciones.map(p => [`${p.MesaCodigo}#${p.Posicion}`, p])), [posiciones]);
   const total = posiciones.length;
 
-  // Los números impresos van corridos en toda el área (Banda 1 del 1 al 27, Banda 2 del 28 al 55,
-  // Mesa 1 del 56 al 61 y el 83…; usuario, 23 nov 2026), así que una mesa no siempre empieza en 1.
-  // Cada tarjeta muestra los puestos ocupados y los libres que quedan ENTRE dos de los suyos, si
-  // ninguna otra mesa usa ese tramo. Una mesa vacía muestra del 1 a sus Posiciones, como antes.
+  // Los números impresos van corridos en toda el área (Banda 1 del 1 al 27, Banda 2 del 28 al 55…;
+  // usuario, 23 nov 2026) y MesasEmpanizado.Posiciones guarda el número MÁS ALTO de la mesa, no
+  // cuántos tiene. El rango de una mesa va del tope de la mesa activa anterior + 1 hasta su tope
+  // (B1 1–27, B2 28–55, M1 56–63, M2 64–71). Antes solo se ofrecían los números entre el primer y
+  // el último puesto ocupado: con una sola persona (M1 #58) quedaba un único número y bloqueaba la
+  // mesa (11 dic 2026), y una mesa vacía ofrecía del 1 al tope. Un puesto ocupado fuera del rango
+  // (asignación vieja) se sigue mostrando para poder moverlo o quitarlo.
   const numerosDe = m => {
-    const propios = posiciones.filter(p => p.MesaCodigo === m.Codigo).map(p => Number(p.Posicion)).sort((a, b) => a - b);
-    if (!propios.length) return Array.from({ length: m.Posiciones }, (_, i) => i + 1);
-    const ajenos = new Set(posiciones.filter(p => p.MesaCodigo !== m.Codigo).map(p => Number(p.Posicion)));
-    const nums = [propios[0]];
-    for (let i = 1; i < propios.length; i++) {
-      const hueco = [];
-      for (let n = propios[i - 1] + 1; n < propios[i]; n++) hueco.push(n);
-      if (!hueco.some(n => ajenos.has(n))) nums.push(...hueco);
-      nums.push(propios[i]);
-    }
-    return nums;
+    const inicio = mesas.reduce((mx, o) => (o.Codigo !== m.Codigo && o.Posiciones < m.Posiciones ? Math.max(mx, o.Posiciones) : mx), 0) + 1;
+    const nums = new Set();
+    for (let n = inicio; n <= m.Posiciones; n++) nums.add(n);
+    for (const p of posiciones) if (p.MesaCodigo === m.Codigo) nums.add(Number(p.Posicion));
+    return [...nums].sort((a, b) => a - b);
   };
 
   return (
