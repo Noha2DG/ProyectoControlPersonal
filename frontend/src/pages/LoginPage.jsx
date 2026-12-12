@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../context/AuthContext.jsx";
 import pacificGoldLogo from "../assets/pacific-gold-logo.png";
+import loginFondo from "../assets/login-fondo.jpg";
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -25,15 +26,40 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#0b1830] to-[#132a52] flex items-center justify-center px-4 py-8 sm:py-10">
-      <div className="bg-[#fdfaf3] rounded-2xl shadow-2xl w-full max-w-sm sm:max-w-md p-6 sm:p-8">
+    // Dos acomodos según la FORMA de la ventana, no solo el ancho (ANCHA = ≥1024 px y al menos 3:2):
+    //  - Ancha: un panel de foto del 58 % del ancho. La foto va nítida y completa a la izquierda (a la
+    //    altura de la ventana) y el resto del panel es la misma foto desenfocada, para que no haya
+    //    costura. La tarjeta se monta sobre la orilla del panel (120 px adentro), como en el diseño.
+    //  - Angosta o alta (ventana achicada, tablet, teléfono): la foto de fondo a pantalla completa,
+    //    oscurecida y desenfocada (el texto de la imagen no compite con la tarjeta), con la tarjeta encima.
+    <div className="relative min-h-screen overflow-hidden bg-[#0b1830] [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:bg-[#eef1f6]">
+      {/* Angosta: foto de fondo completa */}
+      <img src={loginFondo} alt="" aria-hidden="true"
+           className="absolute inset-0 w-full h-full object-cover object-[50%_35%] blur-[6px] scale-110 select-none [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:hidden" />
+      <div className="absolute inset-0 bg-gradient-to-b from-[#0b1830]/70 via-[#0b1830]/55 to-[#0b1830]/85 [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:hidden" />
+
+      {/* Ancha: panel de foto */}
+      {/* El relleno a la derecha de la foto es un degradado con los colores de su orilla derecha
+          (neblina arriba → azul marino abajo), así la foto se funde sin costura ni manchas. */}
+      <div className="hidden absolute inset-y-0 left-0 w-[58vw] overflow-hidden [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:block"
+           style={{ background: "linear-gradient(to bottom, #d5d9e5 0%, #e1e5ee 20%, #d7dce5 32%, #8d99a8 44%, #4a5a70 56%, #2a3a53 68%, #14243e 80%, #0e1e38 100%)" }}>
+        <img src={loginFondo} alt="" aria-hidden="true"
+             className="relative h-full w-auto select-none"
+             style={{ maskImage: "linear-gradient(to right, #000 92%, transparent)",
+                      WebkitMaskImage: "linear-gradient(to right, #000 92%, transparent)" }} />
+      </div>
+
+      <div className="relative min-h-screen flex items-center justify-center px-4 py-8 sm:py-10
+                      [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:absolute [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:inset-y-0
+                      [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:right-0 [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:left-[calc(58vw-120px)]
+                      [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:justify-start [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:px-0 [@media(min-width:1024px)_and_(min-aspect-ratio:3/2)]:pr-8">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm sm:max-w-md p-6 sm:p-8">
         {/* Logo / Header */}
         <div className="text-center mb-6 sm:mb-8">
           <img src={pacificGoldLogo} alt="Pacific Gold" className="h-16 sm:h-20 mx-auto mb-4 object-contain" />
           <h1 className="text-xl sm:text-2xl font-bold text-[#0b1830]">
             Bienvenido a <span className="text-[#c99a3c]">ORO</span> BI
           </h1>
-          <p className="text-slate-500 text-xs sm:text-sm mt-1">Plataforma de Inteligencia de Negocios</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -125,10 +151,9 @@ export default function LoginPage() {
         </div>
 
         <p className="text-center text-xs text-slate-400 leading-relaxed">
-          Business Intelligence
-          <br />
           Planta de Proceso OROPSA
         </p>
+      </div>
       </div>
     </div>
   );
