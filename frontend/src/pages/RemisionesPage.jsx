@@ -453,6 +453,59 @@ function ModalAnularRemision({ remision, onConfirmar, onCerrar }) {
   );
 }
 
+// Quitar UNA caja de una remisión ya confirmada (14 dic 2026): vuelve a su polín de origen, la
+// remisión sigue confirmada con las demás. El plazo lo resuelve el servidor (QuitarVencido).
+function ModalQuitarConfirmada({ remision, linea, onConfirmar, onCerrar }) {
+  const [motivo, setMotivo] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState("");
+  const aArea = !!(remision?.BodegaDestino || remision?.AreaDestino);
+  const lugar = remision?.NombreBodegaDestino || remision?.NombreAreaDestino || "el área";
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setEnviando(true);
+    try {
+      await onConfirmar(motivo.trim());
+    } catch (err) {
+      setError(err.message);
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/40 z-[55] flex items-center justify-center p-4" onClick={onCerrar}>
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-full overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <div className="px-5 py-4 border-b border-gray-200">
+          <h3 className="text-lg font-bold text-gray-800">Quitar {linea.Correlativo} de {remision?.Folio}</h3>
+          <p className="text-sm text-gray-500 mt-1">
+            La caja vuelve a bodega en su polín <b className="font-mono">{linea.PalletCodigo}</b>.
+            {aArea && <> También sale del piso de {lugar}; si ya la trabajaron, no se puede.</>}
+            {" "}La remisión sigue confirmada con las demás cajas y queda registrado en el kardex.
+          </p>
+        </div>
+        <form onSubmit={handleSubmit} className="px-5 py-4 space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Motivo *</label>
+            <textarea required rows={3} value={motivo} onChange={e => setMotivo(e.target.value)} autoFocus
+              placeholder="Ej. se cargó por error, no subió al camión"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={onCerrar} className="px-4 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 transition">Cancelar</button>
+            <button type="submit" disabled={enviando || !motivo.trim()}
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-red-600 text-white hover:bg-red-700 transition disabled:opacity-50">
+              {enviando ? "Quitando…" : "Quitar caja"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function PanelRemision({ remisionId, onClose, onCambio }) {
   const puedeEditar = usePuede("remisiones", "editar");
   const puedeImprimir = usePuede("remisiones", "imprimir");
@@ -466,6 +519,7 @@ function PanelRemision({ remisionId, onClose, onCambio }) {
   // polín o la caja enfrente. null = ningún modal abierto.
   const [escaneando, setEscaneando] = useState(null); // "pallet" | "master" | null
   const [modalAnular, setModalAnular] = useState(false);
+  const [quitarConfirmada, setQuitarConfirmada] = useState(null); // línea a quitar de una confirmada
   const [mostrarHoja, setMostrarHoja] = useState(false);
   const [verEstiba, setVerEstiba] = useState(false);
   const [mostrarFilas, setMostrarFilas] = useState(false);
@@ -501,6 +555,30 @@ function PanelRemision({ remisionId, onClose, onCambio }) {
 
   const borrador = remision?.Estatus === "Borrador";
   const editable = borrador && puedeEditar;
+  // Confirmada: se quita caja por caja (nunca un polín entero), dentro del plazo o siendo admin.
+  // La última caja no: para eso está Anular.
+  const quitaConfirmada = remision?.Estatus === "Confirmada" && puedeAnular
+    && (!remision.QuitarVencido || esAdmin) && (remision.CantidadMasters ?? 0) > 1;
+  const conQuitar = editable || quitaConfirmada;
+
+  const handleQuitarConfirmada = async (motivo) => {
+    const linea = quitarConfirmada;
+    const res = await fetch(`${API}/${remisionId}/quitar-master-confirmada`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeader() },
+      body: JSON.stringify({ DetalleId: linea.RemisionDetalleId, Motivo: motivo }),
+    });
+    const data = await leerJSON(res);
+    if (!res.ok) throw new Error(data.error || "No se pudo quitar la caja");
+    setQuitarConfirmada(null);
+    await fetchDetalle();
+    onCambio?.();
+    await mostrarAlerta(
+      `${data.Correlativo ?? linea.Correlativo} regresó a bodega en el polín ${data.PalletCodigo}.` +
+      (data.PorUbicar ? ` El polín quedó sin posición: ubícalo en Bodega física.` : "") +
+      (data.PisoKg ? ` Salió del piso del área: ${fmtNum(data.PisoKg)} kg.` : ""),
+      "exito");
+  };
 
   // Ambos handlers devuelven el texto del acierto y LANZAN en el error: es el contrato que espera
   // ModalEscaneo para armar su historial de la tanda.
@@ -667,7 +745,7 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
   // La columna de línea del contenedor solo tiene sentido donde se estiba uno (Exportación).
   const pideLinea = remision?.PideLinea === true;
   const LINEAS_COLS = Object.keys(LINEAS_COL_DEFAULTS)
-    .filter(c => (c !== "acciones" || editable) && (c !== "linea" || pideLinea));
+    .filter(c => (c !== "acciones" || conQuitar) && (c !== "linea" || pideLinea));
   const descalzadas = (remision?.Lineas ?? []).filter(l => l.CalzaConDestino === false).length;
 
   return (
@@ -838,7 +916,7 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
                                 escanearon, que es como se cotejan contra la carga. */}
                             <Th width={widths.kg} onResizeStart={startResize("kg")} className="px-3 py-2 text-right">Kg</Th>
                             <Th width={widths.lb} onResizeStart={startResize("lb")} className="px-3 py-2 text-right">Lb</Th>
-                            {editable && <Th width={widths.acciones} onResizeStart={startResize("acciones")} className="px-3 py-2 text-center">Quitar</Th>}
+                            {conQuitar && <Th width={widths.acciones} onResizeStart={startResize("acciones")} className="px-3 py-2 text-center">Quitar</Th>}
                           </tr>
                         </thead>
                         <tbody>
@@ -875,6 +953,12 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
                               {editable && (
                                 <td className="px-3 py-2 text-center">
                                   <button onClick={() => handleQuitar(l.RemisionDetalleId, l.Correlativo)} className="text-red-600 hover:text-red-800 font-medium">Quitar</button>
+                                </td>
+                              )}
+                              {quitaConfirmada && (
+                                <td className="px-3 py-2 text-center">
+                                  <button onClick={() => setQuitarConfirmada(l)} className="text-red-600 hover:text-red-800 font-medium"
+                                    title="Regresa esta caja a su polín; la remisión sigue confirmada con las demás">Quitar</button>
                                 </td>
                               )}
                             </tr>
@@ -959,6 +1043,10 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
       )}
       {modalAnular && (
         <ModalAnularRemision remision={remision} onConfirmar={handleAnular} onCerrar={() => setModalAnular(false)} />
+      )}
+      {quitarConfirmada && (
+        <ModalQuitarConfirmada remision={remision} linea={quitarConfirmada}
+          onConfirmar={handleQuitarConfirmada} onCerrar={() => setQuitarConfirmada(null)} />
       )}
       {mostrarHoja && <HojaRemisionModal remisionId={remisionId} onCerrar={() => setMostrarHoja(false)} />}
       {mostrarFilas && <HojasFilaModal remisionId={remisionId} onCerrar={() => setMostrarFilas(false)} />}

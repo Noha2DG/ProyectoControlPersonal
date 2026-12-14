@@ -433,6 +433,7 @@ router.get("/:id", requireAuth, requirePerm("remisiones", "ver"), async (req: Re
     const remisionId = Number(req.params.id);
     const rows: any[] = await prisma.$queryRaw`
       SELECT r.*, se.Nombre AS NombreTipo, se.Destino, se.PideEmbarque, se.PidePedido, se.PideLinea,
+             (DATE(r.ConfirmadaEn) = CURDATE()) AS ConfirmadaHoy,
              cli.RazonSocial AS NombreCliente, sub.RazonSocial AS NombreSubcliente,
              ar.Nombre AS NombreAreaDestino, bv.Nombre AS NombreBodegaDestino, ped.Descripcion AS DescripcionPedido,
              CONCAT_WS(' ', emp.PrimerNombre, emp.SegundoNombre, emp.PrimerApellido, emp.SegundoApellido) AS NombreRecibidoPor
@@ -481,6 +482,10 @@ router.get("/:id", requireAuth, requirePerm("remisiones", "ver"), async (req: Re
       DiasParaAnular: DIAS_PARA_ANULAR,
       DiasDesdeConfirmada: diasDesdeConfirmada(remision.ConfirmadaEn),
       AnulacionVencida: anulacionVencida(remision.ConfirmadaEn),
+      // Plazo de "Quitar master" en una confirmada (ver quitarMasterConfirmada): Exportación solo el
+      // día en que se confirmó; las demás, el mismo de anular.
+      QuitarVencido: plazoQuitarVencido(remision),
+      ConfirmadaHoy: undefined,
       Lineas: lineas,
       CantidadMasters: lineas.length,
       PesoKg: lineas.reduce((acc, l) => acc + l.PesoMasterKG, 0),
@@ -1667,6 +1672,102 @@ export async function devolverPolin(
 
   return { ok: true, PalletCodigo: pallet.Codigo, Masters: ids.length, Folio: remision.Folio, PisoKg: piso.kg };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Quitar master de una remisión CONFIRMADA (14 dic 2026)
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Corrige una caja que no debió ir, sin anular todo el documento ni crear un polín de devolución: la
+// caja vuelve a SU polín de origen (mismo número). Solo esa línea queda Vigente = NULL; la remisión
+// sigue Confirmada con las demás. Si el polín se había despachado entero, vuelve a Cerrado SIN
+// posición —la tarima no regresó al rack— y bodega lo ubica (mismo criterio que anular).
+// Plazo (usuario, 14 dic 2026): Exportación solo el día en que se confirmó —el contenedor se carga
+// ese día—; las demás, los mismos DIAS_PARA_ANULAR. Pasado el plazo, solo el administrador.
+// Si el área ya trabajó ese producto, el piso no lo deja (descontarPiso).
+// Una sola caja a la vez, a propósito: no hay "quitar polín" en una confirmada.
+export function plazoQuitarVencido(r: { PideEmbarque: any; ConfirmadaHoy: any; ConfirmadaEn: any }): boolean {
+  return Number(r.PideEmbarque) === 1 ? Number(r.ConfirmadaHoy) !== 1 : anulacionVencida(r.ConfirmadaEn);
+}
+
+export async function quitarMasterConfirmada(
+  tx: any,
+  params: { remisionId: number; detalleId: number; motivo: any; operador: string; esAdmin: boolean },
+) {
+  const motivo = String(params.motivo ?? "").trim();
+  if (!motivo) throw new ErrorNegocio(400, "El motivo es requerido");
+
+  const rem: any[] = await tx.$queryRaw`
+    SELECT r.RemisionId, r.Folio, r.Estatus, r.ConfirmadaEn, r.BodegaDestino, r.AreaDestino,
+           se.PideEmbarque, (DATE(r.ConfirmadaEn) = CURDATE()) AS ConfirmadaHoy
+    FROM Remisiones r JOIN SerieRemision se ON r.Tipo = se.Tipo
+    WHERE r.RemisionId = ${params.remisionId} LIMIT 1 FOR UPDATE
+  `;
+  if (!rem.length) throw new ErrorNegocio(404, "Remisión no encontrada");
+  const remision = rem[0];
+  if (remision.Estatus === "Borrador") throw new ErrorNegocio(400, `La remisión ${remision.Folio} sigue en borrador — usa Quitar normal.`);
+  if (remision.Estatus !== "Confirmada") throw new ErrorNegocio(400, `La remisión ${remision.Folio} está anulada`);
+  if (plazoQuitarVencido(remision) && !params.esAdmin) {
+    throw new ErrorNegocio(403, Number(remision.PideEmbarque) === 1
+      ? `La remisión ${remision.Folio} es de exportación y solo se le pueden quitar cajas el día en que se confirmó. Pasado ese día solo un administrador puede hacerlo.`
+      : `La remisión ${remision.Folio} se confirmó hace ${diasDesdeConfirmada(remision.ConfirmadaEn)} días y el plazo para quitarle cajas es de ${DIAS_PARA_ANULAR}. Pasado ese plazo solo un administrador puede hacerlo.`);
+  }
+
+  const lin: any[] = await tx.$queryRaw`
+    SELECT rd.DetalleId, rd.MasterId, rd.PorRegresarEn, m.PalletId, m.Estatus, p.Codigo AS PalletCodigo,
+           p.Estatus AS PalletEstatus, e.Correlativo
+    FROM RemisionDetalle rd
+    JOIN Masters m ON m.MasterId = rd.MasterId
+    JOIN Pallets p ON p.PalletId = m.PalletId
+    LEFT JOIN EtiquetaImpresa e ON e.EtiquetaId = m.EtiquetaId
+    WHERE rd.DetalleId = ${params.detalleId} AND rd.RemisionId = ${params.remisionId} AND rd.Vigente = 1
+    LIMIT 1 FOR UPDATE
+  `;
+  if (!lin.length) throw new ErrorNegocio(404, "Esa caja ya no está en esta remisión");
+  const linea = lin[0];
+  if (linea.Estatus !== "Salido") throw new ErrorNegocio(400, "Esta caja no figura como salida de bodega — repórtalo antes de forzar nada");
+
+  const [n]: any[] = await tx.$queryRaw`
+    SELECT COUNT(*) AS n FROM RemisionDetalle WHERE RemisionId = ${params.remisionId} AND Vigente = 1`;
+  if (Number(n.n) <= 1) {
+    throw new ErrorNegocio(400, `Es la única caja de ${remision.Folio}: si no salió nada, anula la remisión.`);
+  }
+
+  const masterId = Number(linea.MasterId);
+  const palletId = Number(linea.PalletId);
+  // Primero el piso: si el área ya lo trabajó, se rechaza sin tocar bodega.
+  const piso = linea.PorRegresarEn != null ? { kg: 0 } : await descontarPiso(tx, params.remisionId, remision, [masterId]);
+
+  await tx.$executeRaw`UPDATE RemisionDetalle SET Vigente = NULL WHERE DetalleId = ${Number(linea.DetalleId)}`;
+  await tx.$executeRaw`UPDATE Masters SET Estatus = 'EnBodega' WHERE MasterId = ${masterId}`;
+  const texto = `Quitado de la remisión confirmada ${remision.Folio}: ${motivo}`.slice(0, 200);
+  await tx.$executeRaw`
+    INSERT INTO MovimientosBodega (PalletId, MasterId, RemisionId, Tipo, PosicionOrigenId, PosicionDestinoId, Usuario, Motivo)
+    VALUES (${palletId}, ${masterId}, ${params.remisionId}, 'REVERSA_SALIDA', NULL, NULL, ${params.operador}, ${texto})
+  `;
+  const reabierto = Number(await tx.$executeRaw`
+    UPDATE Pallets SET Estatus = 'Cerrado' WHERE PalletId = ${palletId} AND Estatus = 'Despachado'`) > 0;
+
+  return {
+    ok: true, Folio: remision.Folio, Correlativo: linea.Correlativo ?? null, PalletCodigo: linea.PalletCodigo,
+    PorUbicar: reabierto, PisoKg: piso.kg,
+  };
+}
+
+router.post("/:id/quitar-master-confirmada", requireAuth, requirePerm("remisiones", "anular"), async (req: AuthRequest, res: Response) => {
+  try {
+    const operador = getOperador(req);
+    const respuesta = await prisma.$transaction(
+      (tx) => quitarMasterConfirmada(tx, {
+        remisionId: Number(req.params.id), detalleId: Number(req.body.DetalleId),
+        motivo: req.body.Motivo, operador, esAdmin: req.user?.rol === "admin",
+      }),
+      { timeout: 30_000 },
+    );
+    res.json(respuesta);
+  } catch (err: any) {
+    if (err instanceof ErrorNegocio) { res.status(err.status).json({ error: err.message }); return; }
+    res.status(500).json({ error: err.message });
+  }
+});
 
 router.post("/devolver-master", requireAuth, requirePerm("remisiones", "anular"), async (req: AuthRequest, res: Response) => {
   try {
