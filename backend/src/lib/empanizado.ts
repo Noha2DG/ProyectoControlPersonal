@@ -426,7 +426,15 @@ export async function cerrarLote(tx: any, id: number, fecha: string, operador: s
   const l = await cargarLote(tx, id, true);
   if (l.Estado === "Cerrado") return { ok: true, YaCerrado: true, Trasladado: [] as any[] };
   if (!(l.Pesado > 0)) {
-    throw new ErrorEmpanizado(400, `El lote ${l.Lote} no tiene bandejas pesadas. Si no se va a trabajar, devuelva lo tomado al piso.`);
+    // Sin bandejas solo se cierra si ya no le queda nada tomado: todo se mandó a otra área o se
+    // descartó. Caso real, 14 dic 2026: materia prima que no se empanizó y se mandó a congelar al
+    // Túnel con "Bajar al piso"; el lote se quedaba abierto para siempre. Cierra sin trasladar nada.
+    if (l.Trabajado <= 0.001) {
+      await tx.$executeRawUnsafe(
+        `UPDATE LoteEmpanizado SET Estado = 'Cerrado', CerradoPor = ?, CerradoEn = NOW() WHERE LoteEmpanizadoId = ?`, operador, id);
+      return { ok: true, SinBandejas: true, Destino: null, Trasladado: [] as any[] };
+    }
+    throw new ErrorEmpanizado(400, `El lote ${l.Lote} no tiene bandejas pesadas y le quedan ${l.Trabajado.toFixed(2)} kg tomados. Bájelos al piso (o mándelos a otra área) o descártelos antes de cerrar.`);
   }
   const tunel = await bodegaDestino(tx, bodega, DESTINO_CIERRE);
 

@@ -335,7 +335,11 @@ function Lotes({ estado, onCuenta }) {
     return () => clearInterval(id);
   }, [abiertos, cargar]);
 
-  const cerrado = (l, r) => { setPorCerrar(null); setError(""); setOk(`${l.Lote} cerrado: ${kg(l.Pesado)} kg pasaron a ${r?.Destino ?? "Túnel"}.`); cargar(); };
+  const cerrado = (l, r) => {
+    setPorCerrar(null); setError("");
+    setOk(r?.SinBandejas ? `${l.Lote} cerrado sin bandejas: no se trasladó nada.` : `${l.Lote} cerrado: ${kg(l.Pesado)} kg pasaron a ${r?.Destino ?? "Túnel"}.`);
+    cargar();
+  };
   const reabrir = async (l) => {
     if (!confirm(`Reabrir ${l.Lote}? Lo trasladado al cerrarlo se saca de ese piso.`)) return;
     setError(""); setOk("");
@@ -417,7 +421,8 @@ function TarjetaLote({ l, puedeEditar, onDetalle, onAjuste, onCerrar, onReabrir 
         {puedeEditar && abierto && <>
           <button disabled={queda <= 0} onClick={() => onAjuste("bajar")} className="px-4 py-2 rounded-lg bg-slate-100 text-sm hover:bg-slate-200 disabled:opacity-40">↩ Bajar al piso</button>
           <button disabled={queda <= 0} onClick={() => onAjuste("descarte")} className="px-4 py-2 rounded-lg bg-slate-100 text-sm hover:bg-slate-200 disabled:opacity-40">Descarte</button>
-          <button onClick={onCerrar} disabled={!(l.Pesado > 0)} title={l.Pesado > 0 ? "" : "Sin bandejas pesadas"}
+          <button onClick={onCerrar} disabled={!(l.Pesado > 0) && queda > 0.001}
+            title={l.Pesado > 0 ? "" : queda > 0.001 ? "Sin bandejas pesadas: baje al piso o descarte lo tomado" : "Ya no le queda nada tomado: se cierra sin trasladar"}
             className="ml-auto px-5 py-2 rounded-lg bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900 disabled:opacity-40">Cerrar lote →</button>
         </>}
         {puedeEditar && !abierto && <button onClick={onReabrir} className="ml-auto px-4 py-2 rounded-lg border border-gray-300 text-sm hover:bg-gray-50">Reabrir</button>}
@@ -450,6 +455,12 @@ function CerrarModal({ lote: l, onClose, onListo }) {
   return (
     <Modal titulo={`Cerrar ${l.Lote}`} onClose={onClose}>
       <form onSubmit={enviar} className="space-y-4">
+        {!(l.Pesado > 0) ? (
+          <div className="rounded-lg bg-slate-50 p-3 text-sm text-gray-700">
+            Este lote no tiene bandejas pesadas y ya no le queda nada tomado
+            (bajado {kg(l.Bajado)} kg{l.Descarte ? ` · descarte ${kg(l.Descarte)} kg` : ""}). Se cierra sin trasladar nada.
+          </div>
+        ) : <>
         <label className="block text-xs text-gray-500">Trasladar a
           <SelectBodega value={bodega} onChange={setBodega} bodegas={bodegas} porDefecto="TUNEL" />
         </label>
@@ -459,12 +470,13 @@ function CerrarModal({ lote: l, onClose, onListo }) {
             {l.Salidas.map((s, i) => <li key={i}>{s.ClaseSalida} {s.DescripcionTalla ?? s.Talla} · {DESTINO[s.Destino]?.txt ?? s.Destino}: <b>{kg(s.Kg)} kg</b></li>)}
           </ul>
         </div>
+        </>}
         <p className="text-xs text-gray-500">Después la báscula ya no acepta bandejas de este lote.</p>
         {error && <p className="text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-3">
           <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-gray-300 rounded-lg">Cancelar</button>
           <button type="submit" disabled={guardando} className="px-5 py-2 text-sm bg-slate-800 text-white font-semibold rounded-lg hover:bg-slate-900 disabled:opacity-50">
-            {guardando ? "Cerrando…" : `Cerrar → ${nombre}`}
+            {guardando ? "Cerrando…" : l.Pesado > 0 ? `Cerrar → ${nombre}` : "Cerrar lote"}
           </button>
         </div>
       </form>
