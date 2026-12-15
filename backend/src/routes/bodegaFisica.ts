@@ -78,6 +78,128 @@ router.get("/mapa", requireAuth, requirePerm("bodega", "ver"), async (_req: Requ
   }
 });
 
+// GET /api/bodega-fisica/racks/:rackId/contenido — qué lleva cada polín ubicado en UN rack: sus líneas
+// de producto (clase, talla, lote, cliente) con masters y kilos, para pintar las casillas del rack con
+// su contenido en vez de un cuadro de color. Va aparte de /mapa y por rack a propósito: el mismo resumen
+// de los ~420 polines ubicados tardó de 0.2 a 9.6 s contra la base remota (14 dic 2026) y el mapa se
+// refresca cada 20 s; un rack son 32 posiciones. Cuenta solo lo que sigue en bodega (lo despachado
+// va aparte en Salidos), igual que el panel de la posición.
+router.get("/racks/:rackId/contenido", requireAuth, requirePerm("bodega", "ver"), async (req: Request, res: Response) => {
+  const rackId = Number(req.params.rackId);
+  if (!Number.isInteger(rackId) || rackId <= 0) { res.status(400).json({ error: "Rack inválido" }); return; }
+  try {
+    // Primero se agrupa por polín y orden de etiquetado (pocas filas), y recién ahí se cruza con el
+    // pedido: así no se arrastran los catálogos por cada master.
+    const lineas: any[] = await prisma.$queryRaw`
+      SELECT STRAIGHT_JOIN x.PalletId, oe.Lote, dp.Clase, pc.Descripcion AS Proceso, ta.Descripcion AS Talla,
+             cli.RazonSocial AS Cliente, x.Masters,
+             x.Masters * pr.PesoKG * pr.CajasXMaster AS PesoKg,
+             x.Masters * pr.PesoLb * pr.CajasXMaster AS PesoLb
+      FROM (
+        SELECT m.PalletId, ei.OrdenId, COUNT(*) AS Masters
+        FROM Posiciones pos
+        JOIN Pallets p ON p.PosicionId = pos.PosicionId
+        JOIN Masters m ON m.PalletId = p.PalletId AND m.Estatus = 'EnBodega'
+        JOIN EtiquetaImpresa ei ON ei.EtiquetaId = m.EtiquetaId
+        WHERE pos.RackId = ${rackId}
+        GROUP BY m.PalletId, ei.OrdenId
+      ) x
+      JOIN OrdenEtiquetado oe ON oe.OrdenId = x.OrdenId
+      JOIN DetallePedido dp ON dp.DetalleId = oe.DetalleId
+      JOIN Presentacion pr ON pr.Codigo = dp.Presentacion
+      JOIN Pedidos ped ON ped.CodigoPedido = dp.CodigoPedido
+      LEFT JOIN Clase cl ON cl.Clase = dp.Clase
+      LEFT JOIN Procesos pc ON pc.Proceso = cl.Proceso
+      LEFT JOIN Tallas ta ON ta.Codigo = dp.Talla
+      LEFT JOIN Clientes cli ON cli.Codigo = ped.CodigoCliente
+    `;
+    const salidos: any[] = await prisma.$queryRaw`
+      SELECT p.PalletId, COUNT(*) AS n
+      FROM Posiciones pos
+      JOIN Pallets p ON p.PosicionId = pos.PosicionId
+      JOIN Masters m ON m.PalletId = p.PalletId AND m.Estatus = 'Salido'
+      WHERE pos.RackId = ${rackId}
+      GROUP BY p.PalletId
+    `;
+    const salidosPor = new Map(salidos.map(s => [Number(s.PalletId), Number(s.n)]));
+
+    // Varias órdenes de etiquetado pueden ser el mismo producto y lote: se juntan en una línea.
+    const porPallet = new Map<number, any>();
+    for (const l of lineas) {
+      const palletId = Number(l.PalletId);
+      let pal = porPallet.get(palletId);
+      if (!pal) {
+        pal = { PalletId: palletId, Masters: 0, PesoKg: 0, PesoLb: 0, Salidos: salidosPor.get(palletId) ?? 0, lineas: new Map() };
+        porPallet.set(palletId, pal);
+      }
+      const masters = Number(l.Masters), kg = Number(l.PesoKg), lb = Number(l.PesoLb);
+      pal.Masters += masters; pal.PesoKg += kg; pal.PesoLb += lb;
+      const clave = `${l.Clase}|${l.Talla}|${l.Lote}|${l.Cliente}`;
+      const lin = pal.lineas.get(clave);
+      if (lin) { lin.Masters += masters; lin.PesoKg += kg; }
+      else pal.lineas.set(clave, { Clase: l.Clase, Proceso: l.Proceso, Talla: l.Talla, Lote: l.Lote, Cliente: l.Cliente, Masters: masters, PesoKg: kg });
+    }
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    res.json([...porPallet.values()].map(({ lineas: ls, ...pal }) => ({
+      ...pal, PesoKg: r2(pal.PesoKg), PesoLb: r2(pal.PesoLb),
+      Lineas: [...ls.values()].sort((a: any, b: any) => b.Masters - a.Masters).map((l: any) => ({ ...l, PesoKg: r2(l.PesoKg) })),
+    })));
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/bodega-fisica/buscador — para "Buscar producto en racks": todo lo que sigue en bodega en
+// polines Cerrados (ubicados o por ubicar), una fila por polín × cliente × clase × talla × lote. Los
+// filtros (cliente, clase, talla) se aplican en la pantalla: son ~2,000 filas y tardan 0.2–0.7 s
+// (14 dic 2026), así que se piden una vez y no por cada cambio de filtro. La posición NO viaja aquí:
+// la pantalla la toma de /mapa, que se refresca cada 20 s. Talla va por código (hay dos escalas con
+// descripciones repetidas).
+router.get("/buscador", requireAuth, requirePerm("bodega", "ver"), async (_req: Request, res: Response) => {
+  try {
+    const rows: any[] = await prisma.$queryRaw`
+      SELECT STRAIGHT_JOIN x.PalletId, p.Codigo AS PalletCodigo, oe.Lote,
+             dp.Clase, pc.Descripcion AS Proceso, dp.Talla AS CodigoTalla, ta.Descripcion AS Talla,
+             ped.CodigoCliente, cli.RazonSocial AS Cliente,
+             x.Masters, x.Masters * pr.PesoKG * pr.CajasXMaster AS PesoKg
+      FROM (
+        SELECT m.PalletId, ei.OrdenId, COUNT(*) AS Masters
+        FROM Pallets p
+        JOIN Masters m ON m.PalletId = p.PalletId AND m.Estatus = 'EnBodega'
+        JOIN EtiquetaImpresa ei ON ei.EtiquetaId = m.EtiquetaId
+        WHERE p.Estatus = 'Cerrado'
+        GROUP BY m.PalletId, ei.OrdenId
+      ) x
+      JOIN Pallets p ON p.PalletId = x.PalletId
+      JOIN OrdenEtiquetado oe ON oe.OrdenId = x.OrdenId
+      JOIN DetallePedido dp ON dp.DetalleId = oe.DetalleId
+      JOIN Presentacion pr ON pr.Codigo = dp.Presentacion
+      JOIN Pedidos ped ON ped.CodigoPedido = dp.CodigoPedido
+      LEFT JOIN Clase cl ON cl.Clase = dp.Clase
+      LEFT JOIN Procesos pc ON pc.Proceso = cl.Proceso
+      LEFT JOIN Tallas ta ON ta.Codigo = dp.Talla
+      LEFT JOIN Clientes cli ON cli.Codigo = ped.CodigoCliente
+    `;
+    // Varias órdenes de etiquetado pueden ser la misma línea: se juntan.
+    const filas = new Map<string, any>();
+    for (const r of rows) {
+      const clave = `${r.PalletId}|${r.CodigoCliente}|${r.Clase}|${r.CodigoTalla}|${r.Lote}`;
+      const f = filas.get(clave);
+      if (f) { f.Masters += Number(r.Masters); f.PesoKg += Number(r.PesoKg); continue; }
+      filas.set(clave, {
+        PalletId: Number(r.PalletId), PalletCodigo: r.PalletCodigo, Lote: r.Lote,
+        CodigoCliente: String(r.CodigoCliente), Cliente: r.Cliente ?? String(r.CodigoCliente),
+        Clase: r.Clase, Proceso: r.Proceso ?? null,
+        CodigoTalla: String(r.CodigoTalla), Talla: r.Talla ?? String(r.CodigoTalla),
+        Masters: Number(r.Masters), PesoKg: Number(r.PesoKg),
+      });
+    }
+    res.json([...filas.values()].map(f => ({ ...f, PesoKg: Math.round(f.PesoKg * 100) / 100 })));
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // GET /api/bodega-fisica/pendientes — la cola de recepción: pallets Cerrados que todavía no tienen
 // posición, con su contenido resumido (los agregados salen del mismo join Masters→…→Pedidos que ya
 // usa pallets.ts, aquí colapsado por pallet). Orden: el cerrado hace más tiempo primero.
