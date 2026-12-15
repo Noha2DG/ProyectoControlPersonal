@@ -24,20 +24,6 @@ const TIPO_MOV_BADGE = {
   RETIRO:       "bg-red-100 text-red-700",
 };
 
-// Cuántos polines sin ubicar se listan antes de plegar el resto. Vienen ordenados por antigüedad,
-// así que estos son siempre los que más urgen.
-const TOPE_SUELTOS = 4;
-
-// Tailwind purga las clases que no aparezcan literales en el código, así que los tonos van como
-// strings completos y no armados con plantillas (`border-${x}-200` se perdería en el build).
-// El color sube con los días que lleva el polín abierto más quieto (desde su último cambio, no desde
-// que se creó — ver /sueltos en bodegaFisica.ts): cuanto más lleva sin tocarse, más grita.
-const TONO_SUELTOS = {
-  ambar:   { borde: "border-amber-200",   cabecera: "border-amber-100 bg-amber-50",   texto: "text-amber-800" },
-  naranja: { borde: "border-orange-200",  cabecera: "border-orange-100 bg-orange-50", texto: "text-orange-800" },
-  rojo:    { borde: "border-red-200",     cabecera: "border-red-100 bg-red-50",       texto: "text-red-800" },
-};
-
 // Delega en el helper compartido: los DATETIME del backend traen hora de Guatemala con una "Z"
 // mentirosa, y `new Date(iso)` les restaba 6 horas más (ver utils/fecha.js).
 const fmtFecha = fmtFechaHora;
@@ -329,7 +315,11 @@ export default function BodegaFisicaPage() {
 
   const handleEscanear = (e) => {
     e.preventDefault();
-    const valor = valorEscaneo.trim().toUpperCase();
+    buscarCodigo(valorEscaneo);
+  };
+
+  const buscarCodigo = (texto) => {
+    const valor = texto.trim().toUpperCase();
     setValorEscaneo(valor);
     if (!valor) return;
     const fila = pendientes.find(p => p.Codigo === valor);
@@ -342,6 +332,12 @@ export default function BodegaFisicaPage() {
       setMensaje({ ok: true, tipo: "info", texto: `${valor} ya está ubicado en ${ubicado.Codigo} — mostrando su posición.` });
       abrirRack(ubicado.RackId);
       consultarPosicion(ubicado);
+      return;
+    }
+    const abierto = sueltos.find(s => s.PalletCodigo === valor);
+    if (abierto) {
+      setMensaje({ ok: false, texto: `${valor} sigue ABIERTO${abierto.Dias ? ` (${abierto.Dias} día${abierto.Dias === 1 ? "" : "s"} sin moverse)` : ""}: ciérralo en Bodega — Pallets para poder ubicarlo.` });
+      setVerTodosSueltos(true);
       return;
     }
     setMensaje({ ok: false, texto: `${valor}: QR no reconocido o el pallet no está pendiente de ubicar (¿ya se cerró?).` });
@@ -616,6 +612,61 @@ export default function BodegaFisicaPage() {
             </p>
           </section>
         </div>
+
+        {/* ── Franja de polines abiertos: existen y se pueden despachar, pero no tienen posición y no salen
+            en el mapa. Va arriba de los racks y de lado a lado (antes era un panel abajo a la derecha y
+            se perdía — usuario, 14 dic 2026). ── */}
+        {sueltos.length > 0 && (() => {
+          const totalMasters = sueltos.reduce((a, s) => a + s.Masters, 0);
+          const rezagados = sueltos.filter(s => (s.Dias ?? 0) >= 1).length;
+          const rojo = rezagados > 0;
+          return (
+            <section aria-label="Polines abiertos sin ubicar"
+              className={`rounded-2xl border-2 overflow-hidden ${rojo ? "bg-red-50 border-red-400" : "bg-amber-50 border-amber-300"}`}>
+              <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+                <span className={`w-9 h-9 shrink-0 rounded-full text-white font-black text-lg flex items-center justify-center ${rojo ? "bg-red-600" : "bg-amber-500"}`} aria-hidden="true">!</span>
+                <div className={`min-w-0 flex-1 text-sm ${rojo ? "text-red-900" : "text-amber-900"}`}>
+                  <p>
+                    <b>{sueltos.length} polín{sueltos.length === 1 ? "" : "es"} abierto{sueltos.length === 1 ? "" : "s"} sin ubicar</b> ({totalMasters} masters)
+                    {rezagados > 0 && <> — <b>{rezagados} lleva{rezagados === 1 ? "" : "n"} más de un día sin moverse</b></>}.
+                  </p>
+                  <p className="text-xs opacity-90">
+                    No salen en el mapa: ciérralos en Bodega — Pallets y ubícalos, o consolídalos en otro polín.
+                    {pendientes.length > 0 && <> Además hay <b>{pendientes.length}</b> cerrado{pendientes.length === 1 ? "" : "s"} esperando posición.</>}
+                  </p>
+                </div>
+                <button onClick={() => setVerTodosSueltos(v => !v)}
+                  className={`min-h-[40px] px-4 rounded-xl text-white text-sm font-bold whitespace-nowrap ${rojo ? "bg-red-600 hover:bg-red-700" : "bg-amber-600 hover:bg-amber-700"}`}>
+                  {verTodosSueltos ? "Ocultar" : `Ver los ${sueltos.length}`}
+                </button>
+              </div>
+              {verTodosSueltos && (
+                <ul className="grid gap-2 px-4 pb-3 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
+                  {sueltos.map(s => (
+                    <li key={s.PalletId} className="bg-white rounded-xl border border-slate-200 px-3 py-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-slate-900">{s.PalletCodigo}</span>
+                        <span className="text-slate-600">{s.Masters} m</span>
+                        <span title={s.UltimoCambio ? `Último cambio: ${fmtFecha(s.UltimoCambio)}` : undefined}
+                          className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
+                            s.Dias == null ? "bg-gray-100 text-gray-500"
+                              : s.Dias >= 7 ? "bg-red-100 text-red-700"
+                              : s.Dias >= 3 ? "bg-orange-100 text-orange-700"
+                              : s.Dias >= 1 ? "bg-amber-100 text-amber-700"
+                              : "bg-gray-100 text-gray-500"}`}>
+                          {s.Dias == null ? "sin fecha" : s.Dias === 0 ? "hoy" : `${s.Dias} día${s.Dias === 1 ? "" : "s"}`}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate" title={`${s.Clientes} · ${s.Productos}`}>
+                        {s.Clientes} · {s.PesoKg.toFixed(0)} kg{s.NombreBodegaVirtual ? ` · ${s.NombreBodegaVirtual}` : ""}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })()}
 
         {/* ── Racks: dos filas con el pasillo en medio, como están en la bodega ── */}
         <section aria-label="Racks" className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 overflow-x-auto">
@@ -900,69 +951,6 @@ export default function BodegaFisicaPage() {
               )}
             </div>
 
-            {/* Producto que existe pero NO ocupa posición, así que no aparece en el mapa.
-                Sin este panel el estado es invisible y nada empuja a resolverlo.
-                Acotado a propósito: en plena producción puede haber decenas de polines abiertos y la
-                lista completa taparía el panel. Lo que importa no es "cuántos hay abiertos" (eso es
-                operación normal) sino "cuáles llevan días sin cerrarse" — por eso se muestran solo
-                los más viejos, con el resto detrás de un "ver todos" y scroll propio. */}
-            {sueltos.length > 0 && (() => {
-              const totalMasters = sueltos.reduce((a, s) => a + s.Masters, 0);
-              const masViejo = Math.max(...sueltos.map(s => s.Dias ?? 0));
-              const t = TONO_SUELTOS[masViejo >= 7 ? "rojo" : masViejo >= 3 ? "naranja" : "ambar"];
-              // Vienen ordenados por último cambio (UltimoCambio ASC), así que los primeros son los que urgen.
-              const rezagados = sueltos.filter(s => (s.Dias ?? 0) >= 1).length;
-              const visibles = verTodosSueltos ? sueltos : sueltos.slice(0, TOPE_SUELTOS);
-              const ocultos = sueltos.length - visibles.length;
-              return (
-                <div className={`bg-white rounded-2xl border overflow-hidden ${t.borde}`}>
-                  <div className={`px-4 py-2.5 border-b flex items-center gap-2 ${t.cabecera}`}>
-                    <h3 className={`text-xs font-bold uppercase tracking-wide ${t.texto}`}>Sin ubicar</h3>
-                    <span className={`ml-auto text-xs font-bold tabular-nums ${t.texto}`}
-                      title={`${sueltos.length} polín(es) abiertos · ${totalMasters} masters`}>
-                      {sueltos.length} · {totalMasters}
-                    </span>
-                  </div>
-                  <div className="px-4 py-3">
-                    <p className="text-xs text-slate-600 leading-snug mb-2">
-                      {rezagados > 0
-                        ? <><span className="font-semibold text-slate-800">{rezagados}</span> lleva{rezagados === 1 ? "" : "n"} más de un día sin moverse.</>
-                        : "Todos con movimiento hoy."} Ciérralos y ubícalos, o consolídalos en otro polín.
-                    </p>
-                    {/* Altura tope + scroll: aunque se expanda, el panel no crece sin control. */}
-                    <div className={`space-y-2 ${verTodosSueltos ? "max-h-56 overflow-y-auto pr-1" : ""}`}>
-                      {visibles.map(s => (
-                        <div key={s.PalletId} className="text-xs border-t border-slate-100 pt-2">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-semibold text-slate-800">{s.PalletCodigo}</span>
-                            <span className="text-slate-600">{s.Masters} master{s.Masters === 1 ? "" : "s"}</span>
-                            <span title={s.UltimoCambio ? `Último cambio: ${fmtFecha(s.UltimoCambio)}` : undefined}
-                              className={`ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${
-                              s.Dias == null ? "bg-gray-100 text-gray-500"
-                                : s.Dias >= 7 ? "bg-red-100 text-red-700"
-                                : s.Dias >= 3 ? "bg-orange-100 text-orange-700"
-                                : s.Dias >= 1 ? "bg-amber-100 text-amber-700"
-                                : "bg-gray-100 text-gray-500"
-                            }`}>
-                              {s.Dias == null ? "sin fecha" : s.Dias === 0 ? "hoy" : `${s.Dias} día${s.Dias === 1 ? "" : "s"}`}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate" title={`${s.Clientes} · ${s.Productos}`}>
-                            {s.Clientes} · {s.PesoKg.toFixed(0)} kg
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    {(ocultos > 0 || verTodosSueltos) && (
-                      <button onClick={() => setVerTodosSueltos(v => !v)}
-                        className="mt-2 w-full min-h-[36px] text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition">
-                        {verTodosSueltos ? "Ver menos" : `Ver los ${sueltos.length} polines`}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })()}
           </aside>
         </div>
 

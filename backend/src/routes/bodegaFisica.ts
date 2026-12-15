@@ -323,8 +323,7 @@ router.get("/existencias", requireAuth, requirePerm("bodega", "ver"), async (_re
 // Cada subconsulta es por índice (fk_master_pallet; idx_movbodega_pallet; fk_movbodega_palletorigen)
 // y corre una vez por polín abierto, no por master.
 // Reabrir un polín cerrado no deja fecha en ningún lado, así que no cuenta como cambio.
-router.get("/sueltos", requireAuth, requirePerm("bodega", "ver"), async (_req: Request, res: Response) => {
-  try {
+async function consultarSueltos() {
     const rows: any[] = await prisma.$queryRaw`
       SELECT t.*, TIMESTAMPDIFF(DAY, t.UltimoCambio, NOW()) AS Dias
       FROM (
@@ -364,14 +363,19 @@ router.get("/sueltos", requireAuth, requirePerm("bodega", "ver"), async (_req: R
     // Los días salen del SQL contra NOW() y no de Date.now() en JS: los DATETIME guardan hora de
     // Guatemala con una "Z" mentirosa, y restarlos contra el reloj UTC real le sumaba 6 horas a
     // cada polín: RP0039 salía con 6 días cuando llevaba 5 (feedback_fechas_backend_z_mentirosa).
-    res.json(rows.map(r => ({
+    return rows.map(r => ({
       PalletId: Number(r.PalletId), PalletCodigo: r.PalletCodigo, PalletEstatus: r.PalletEstatus,
       NombreBodegaVirtual: r.NombreBodegaVirtual,
       Masters: Number(r.Masters), PesoKg: Number(r.PesoKg),
       UltimoCambio: r.UltimoCambio,
       Dias: r.Dias == null ? null : Number(r.Dias),
       Clientes: r.Clientes, Pedidos: r.Pedidos, Productos: r.Productos,
-    })));
+    }));
+}
+
+router.get("/sueltos", requireAuth, requirePerm("bodega", "ver"), async (_req: Request, res: Response) => {
+  try {
+    res.json(await consultarSueltos());
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
