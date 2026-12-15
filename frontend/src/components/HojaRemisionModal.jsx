@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { authHeader } from "../context/AuthContext.jsx";
 import { fmtFechaHora } from "../utils/fecha.js";
 import { C, IMPRIMIR_COLOR } from "./HojaLote.jsx";
+import { fmtNum } from "../utils/numero.js";
 
 // Delega en el helper compartido: los DATETIME del backend traen hora de Guatemala con una "Z"
 // mentirosa, y `new Date(iso)` les restaba 6 horas más (ver utils/fecha.js).
@@ -54,13 +55,13 @@ function agruparPorFila(remision) {
     const fila = l.LineaContenedor == null ? null : Number(l.LineaContenedor);
     if (!filas.has(fila)) filas.set(fila, new Map());
     const grupos = filas.get(fila);
-    const clave = `${l.CodigoPedido}|${l.DescripcionProceso}|${l.DescripcionTalla}|${l.DescripcionPresentacion}|${l.Lote}`;
+    // Sin pedido ni cliente (usuario, 14 dic 2026: se repetían en cada renglón; van en el encabezado).
+    const clave = `${l.DescripcionProceso}|${l.DescripcionTalla}|${l.DescripcionPresentacion}|${l.Lote}`;
     let g = grupos.get(clave);
     if (!g) {
-      g = { clave, CodigoPedido: l.CodigoPedido, Lote: l.Lote,
+      g = { clave, Lote: l.Lote,
         Producto: `${l.DescripcionProceso} ${l.DescripcionTalla} ${l.DescripcionPresentacion}`,
-        Cliente: l.NombreCliente + (l.NombreSubcliente ? `-${l.NombreSubcliente}` : ""),
-        CalzaConDestino: l.CalzaConDestino, Masters: 0, Kg: 0, Lb: 0 };
+        Masters: 0, Kg: 0, Lb: 0 };
       grupos.set(clave, g);
     }
     g.Masters += 1; g.Kg += l.PesoMasterKG; g.Lb += l.PesoMasterLb;
@@ -102,14 +103,16 @@ const TD = "py-1 px-2";
 const R = "text-right tabular-nums";
 const zebra = i => (i % 2 ? { background: "#FAFCFD" } : undefined);
 const Cabeza = ({ children }) => <thead><tr className="text-left align-bottom" style={{ background: C.hielo, color: C.marea }}>{children}</tr></thead>;
-const f2 = n => n.toFixed(2);
+// Con coma de miles (usuario, 14 dic 2026): 1,165.50 kg y 1,710 masters.
+const f2 = n => fmtNum(n);
+const f0 = n => fmtNum(n, 0);
 const Marca = ({ g }) => (g.CalzaConDestino === false ? <span className="ml-1 text-[10px] font-bold shrink-0">(*)</span> : null);
 
 const Totales = ({ span, remision }) => (
   <tfoot>
     <tr className="font-bold" style={{ borderTop: `1.5px solid ${C.marea}`, color: C.marea }}>
       <td colSpan={span} className={`${TD} text-right uppercase text-[10px]`}>Total</td>
-      <td className={`${TD} ${R} text-sm`}>{remision.CantidadMasters}</td>
+      <td className={`${TD} ${R} text-sm`}>{f0(remision.CantidadMasters)}</td>
       <td className={`${TD} ${R} text-sm`}>{f2(remision.PesoKg)}</td>
       <td className={`${TD} ${R} text-sm`}>{f2(remision.PesoLb)}</td>
     </tr>
@@ -140,36 +143,34 @@ function ContenidoHoja({ remision, vista = "resumen" }) {
     tabla = (
       <table className="w-full print-table border-collapse">
         <Cabeza>
-          <th className={TH}>Pedido</th><th className={TH}>Cliente de la etiqueta</th><th className={TH}>Lote</th>
+          <th className={TH}>Lote</th>
           <th className={TH}>Producto</th><th className={`${TH} text-right`}>Masters</th>
           <th className={`${TH} text-right`}>Kg</th><th className={`${TH} text-right`}>Lb</th>
         </Cabeza>
         {filas.map(f => (
           <tbody key={f.fila ?? "sin"} className="break-inside-avoid">
             <tr style={{ background: C.hielo, color: C.marea, borderTop: `1.5px solid ${C.marea}` }}>
-              <td colSpan={4} className={`${TD} font-bold`}>
+              <td colSpan={2} className={`${TD} font-bold`}>
                 {f.fila == null ? "Sin fila anotada" : `Fila ${f.fila}`}
                 {f.fila === 1 && <span className="font-normal text-slate-500"> · fondo, junto al equipo de frío</span>}
               </td>
-              <td className={`${TD} ${R} font-bold`}>{f.Masters}</td>
+              <td className={`${TD} ${R} font-bold`}>{f0(f.Masters)}</td>
               <td className={`${TD} ${R}`}>{f2(f.Kg)}</td>
               <td className={`${TD} ${R}`}>{f2(f.Lb)}</td>
             </tr>
             {f.renglones.map((g, i) => (
               <tr key={g.clave} style={zebra(i)}>
-                <td className={`${TD} font-mono`}>{g.CodigoPedido}</td>
-                <td className={`${TD} max-w-[10rem] print:max-w-[14rem]`}><div className="flex items-baseline"><span className="truncate" title={g.Cliente}>{g.Cliente}</span><Marca g={g} /></div></td>
                 <td className={`${TD} font-mono whitespace-nowrap`}>{g.Lote}</td>
                 <td className={`${TD} whitespace-nowrap`}>{g.Producto}</td>
-                <td className={`${TD} ${R} font-mono`}>{g.Masters}</td>
+                <td className={`${TD} ${R} font-mono`}>{f0(g.Masters)}</td>
                 <td className={`${TD} ${R}`}>{f2(g.Kg)}</td>
                 <td className={`${TD} ${R}`}>{f2(g.Lb)}</td>
               </tr>
             ))}
           </tbody>
         ))}
-        {filas.length === 0 && <tbody><tr><td colSpan={7} className="py-6 text-center text-slate-400">Sin producto</td></tr></tbody>}
-        <Totales span={4} remision={remision} />
+        {filas.length === 0 && <tbody><tr><td colSpan={5} className="py-6 text-center text-slate-400">Sin producto</td></tr></tbody>}
+        <Totales span={2} remision={remision} />
       </table>
     );
   } else if (vista === "lote") {
@@ -188,7 +189,7 @@ function ContenidoHoja({ remision, vista = "resumen" }) {
               <td className={`${TD} whitespace-nowrap`}>{fmtDia(g.FechaProduccion)}</td>
               <td className={TD}>{g.Productos}</td>
               <td className={`${TD} font-mono whitespace-nowrap`}>{g.Pedidos}</td>
-              <td className={`${TD} ${R} font-mono`}>{g.Masters}</td>
+              <td className={`${TD} ${R} font-mono`}>{f0(g.Masters)}</td>
               <td className={`${TD} ${R}`}>{f2(g.Kg)}</td>
               <td className={`${TD} ${R}`}>{f2(g.Lb)}</td>
             </tr>
@@ -223,7 +224,7 @@ function ContenidoHoja({ remision, vista = "resumen" }) {
               </td>
               <td className={`${TD} font-mono whitespace-nowrap`}>{g.Lote}</td>
               <td className={`${TD} whitespace-nowrap`}>{g.Producto}</td>
-              <td className={`${TD} ${R} font-mono`}>{g.Masters}</td>
+              <td className={`${TD} ${R} font-mono`}>{f0(g.Masters)}</td>
               <td className={`${TD} ${R}`}>{f2(g.Kg)}</td>
               <td className={`${TD} ${R}`}>{f2(g.Lb)}</td>
             </tr>
@@ -278,13 +279,13 @@ function ContenidoHoja({ remision, vista = "resumen" }) {
           {exportacion && (
             <div><span className="opacity-70">Sello / marchamo:</span> <b className="font-mono">{remision.Sello || "—"}</b></div>
           )}
-          <div><span className="opacity-70">Total:</span> <b>{remision.CantidadMasters}</b> masters · <b>{f2(remision.PesoKg)}</b> kg · <b>{f2(remision.PesoLb)}</b> lb</div>
+          <div><span className="opacity-70">Total:</span> <b>{f0(remision.CantidadMasters)}</b> masters · <b>{f2(remision.PesoKg)}</b> kg · <b>{f2(remision.PesoLb)}</b> lb</div>
         </div>
       </div>
 
       {tabla}
 
-      {remision.Lineas.some(l => l.CalzaConDestino === false) && vista !== "lote" && (
+      {remision.Lineas.some(l => l.CalzaConDestino === false) && vista === "resumen" && (
         <p className="text-[11px] text-slate-600 mt-2">
           (*) Producto etiquetado a nombre de otro cliente, despachado sin reetiquetar.
         </p>
