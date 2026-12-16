@@ -47,6 +47,12 @@ export function TomarDelPisoModal({ onHecho, onClose }) {
   const [imprimir, setImprimir] = useState(false);   // vista previa del inventario al piso
   const [unificando, setUnificando] = useState(false);   // paso de escoger el lote al unificar
   const [base, setBase] = useState("");                   // el lote de origen que da el código
+  // "Mandar a otra área": traslada lo marcado, sin crear lote, al piso de otra área (usuario, 16 dic 2026).
+  const [mandando, setMandando] = useState(false);
+  const [destinos, setDestinos] = useState([]);
+  const [destino, setDestino] = useState("");
+  const [nota, setNota] = useState("");
+  const [mandado, setMandado] = useState(null);
 
   useEffect(() => {
     fetch(`${API}/bodegas`, { headers: authHeader() }).then(leerJSON).then(d => {
@@ -116,7 +122,8 @@ export function TomarDelPisoModal({ onHecho, onClose }) {
     return [...m.values()];
   }, [elegidas, sel]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const problema = (() => {
+  // paraMandar: al mandar a otra área no se crea lote, así que no hace falta escoger piscina.
+  const revisar = (paraMandar) => {
     for (const l of elegidas) {
       if (conTermos(l)) {
         for (const t of l.TermosDetalle) {
@@ -130,10 +137,11 @@ export function TomarDelPisoModal({ onHecho, onClose }) {
       const kg = kgDe(l);
       if (!(kg > 0)) return `${l.Lote}: los kilos deben ser mayores que cero`;
       if (kg > l.Kg + 0.001) return `${l.Lote}: al piso solo hay ${fmtNum(l.Kg)} kg`;
-      if (!l.Legible && !sel[l.Clave]?.piscinaId) return `${l.Lote}: escoja la piscina`;
+      if (!paraMandar && !l.Legible && !sel[l.Clave]?.piscinaId) return `${l.Lote}: escoja la piscina`;
     }
     return "";
-  })();
+  };
+  const problema = revisar(false);
 
   // Marcar la línea completa = todos sus termos.
   const nuevaSel = l => ({ kg: l.Kg, piscinaId: "", ciclo: "",
@@ -162,6 +170,36 @@ export function TomarDelPisoModal({ onHecho, onClose }) {
   const cambiar = (l, campo, v) => setSel(s => ({ ...s, [l.Clave]: { ...s[l.Clave], [campo]: v } }));
   const todas = lineas.length > 0 && elegidas.length === lineas.length;
   const alternarTodas = () => setSel(todas ? {} : Object.fromEntries(lineas.map(l => [l.Clave, nuevaSel(l)])));
+
+  // Una línea por termo escogido, igual que al tomar.
+  const lineasPedido = () => elegidas.flatMap(l => {
+    const base = { RemisionId: l.RemisionId, Lote: l.Lote, Clase: l.Clase, Talla: l.Talla, FechaLote: l.FechaLote };
+    if (!conTermos(l)) return [{ ...base, Kg: kgDe(l) }];
+    return Object.entries(sel[l.Clave].termos).map(([k, v]) => ({ ...base, Termo: k || null, Kg: Number(v) }));
+  });
+
+  const abrirMandar = () => {
+    const p = revisar(true);
+    if (p) { setError(p); return; }
+    setError(""); setDestino(""); setNota(""); setMandando(true);
+    fetch(`${API}/destinos?bodega=${enc(bodega)}`, { headers: authHeader() }).then(leerJSON)
+      .then(d => setDestinos(Array.isArray(d) ? d : []));
+  };
+
+  const mandar = async () => {
+    setGuardando(true); setError("");
+    try {
+      const res = await fetch(`${API}/mandar`, {
+        method: "POST", headers: { "Content-Type": "application/json", ...authHeader() },
+        body: JSON.stringify({ Bodega: bodega, Destino: destino, Nota: nota, Lineas: lineasPedido() }),
+      });
+      const d = await leerJSON(res);
+      if (!res.ok) { setError(d.error || "No se pudo mandar"); return; }
+      setMandado(d);
+    } catch (e) {
+      setError(e.message || "No se pudo conectar con el servidor");
+    } finally { setGuardando(false); }
+  };
 
   const tomar = async (unificar) => {
     if (problema) { setError(problema); return; }
@@ -205,6 +243,63 @@ export function TomarDelPisoModal({ onHecho, onClose }) {
           </ul>
           <div className="flex justify-end pt-1">
             <button onClick={() => onHecho()} className="px-5 py-2 text-sm bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition">Listo</button>
+          </div>
+        </div>
+      </Marco>
+    );
+  }
+
+  if (mandado) {
+    return (
+      <Marco titulo="Mandado a otra área" onClose={() => onHecho()}>
+        <div className="px-5 py-4 space-y-3">
+          <p className="text-sm text-gray-700">
+            Se mandaron <b>{fmtNum(mandado.Kg)} kg</b> ({mandado.Lineas} línea{mandado.Lineas !== 1 ? "s" : ""}) al piso de <b>{mandado.Destino}</b>.
+            Allí aparecen con su lote, talla y termo.
+          </p>
+          <div className="flex justify-end pt-1">
+            <button onClick={() => onHecho()} className="px-5 py-2 text-sm bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition">Listo</button>
+          </div>
+        </div>
+      </Marco>
+    );
+  }
+
+  if (mandando) {
+    const escogido = destinos.find(d => d.Codigo === destino);
+    return (
+      <Marco titulo="Mandar a otra área" onClose={onClose}>
+        <div className="px-5 py-4 space-y-3 overflow-y-auto">
+          <p className="text-sm text-gray-600">
+            Lo marcado — <b>{elegidas.length}</b> línea{elegidas.length !== 1 ? "s" : ""}, <b>{fmtNum(totalKg)}</b> kg — sale de este piso
+            sin crear lote y entra al piso del área que escoja.
+          </p>
+          <ul className="text-xs text-gray-500 space-y-0.5">
+            {elegidas.map(l => (
+              <li key={l.Clave}><span className="font-mono text-gray-700">{l.Lote}</span> {l.DescripcionClase || l.Clase} · {l.Talla === 900 ? "" : `${l.DescripcionTalla} · `}{fmtNum(kgDe(l))} kg</li>
+            ))}
+          </ul>
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Área</label>
+            <select value={destino} onChange={e => setDestino(e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
+              <option value="">Escoja el área…</option>
+              {destinos.map(d => <option key={d.Codigo} value={d.Codigo}>{d.Nombre}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Nota (opcional)</label>
+            <input value={nota} onChange={e => setNota(e.target.value)} maxLength={120} placeholder="Ej.: se llevó al túnel sin trabajarlo"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <div className="flex justify-end gap-2 pt-1">
+            <button onClick={() => { setMandando(false); setError(""); }}
+              className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 transition">Volver</button>
+            <button onClick={mandar} disabled={guardando || !escogido}
+              className="px-5 py-2 text-sm bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition disabled:opacity-40 disabled:cursor-not-allowed">
+              {guardando ? "Mandando…" : escogido ? `Mandar a ${escogido.Nombre}` : "Escoja el área"}
+            </button>
           </div>
         </div>
       </Marco>
@@ -404,6 +499,11 @@ export function TomarDelPisoModal({ onHecho, onClose }) {
         {error && <p className="text-sm text-red-600">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 transition">Cancelar</button>
+          <button onClick={abrirMandar} disabled={guardando || elegidas.length === 0}
+            title="Lo marcado no se pela: sale de este piso y entra al de otra área (Túnel, Tratamiento, Empaque…)"
+            className="px-4 py-2 text-sm font-semibold rounded-lg border border-gray-400 text-gray-700 hover:bg-gray-50 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            Mandar a otra área
+          </button>
           <button onClick={() => { if (problema) { setError(problema); return; } setBase(""); setError(""); setUnificando(true); }}
             disabled={guardando || !puedeUnificar}
             title="Todo lo marcado en un solo lote: en el paso siguiente se escoge cuál"

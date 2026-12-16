@@ -34,6 +34,7 @@ import {
   componerCodigoLote, descomponerCodigoLote, piscinaRequiereCiclo, cargarPiscinas, noSeUnifica, problemaAlUnificar,
   type Piscina,
 } from "./codigoLote.ts";
+import { nowGT } from "./dateGT.ts";
 
 // Bodegas cuyo piso alimenta Destajo. Pelado y Descabezado son dos áreas con piso propio desde el
 // 20 oct 2026 (scripts/separarPeladoDescabezado.ts).
@@ -317,11 +318,32 @@ export async function tomarDelPiso(
   if (!BODEGAS_CON_DESTAJO.includes(bodega)) throw new ErrorNegocio(400, `${bodega} no alimenta Destajo`);
   if (!p.lineas.length) throw new ErrorNegocio(400, "No escogió nada del piso");
 
+  const { lineas, hay } = await validarDisponible(tx, bodega, p.lineas);
+
+  // Lo bajado de una mesa lleva el código del lote de Destajo, cuya letra es la fecha en que se
+  // trabajó y no la del origen: el año del ciclo se toma del lote del que se bajó.
+  const bajados = lineas.filter(l => hay.get(claveLinea(l))?.EsBajado);
+  const anioBajado = new Map<string, number>();
+  if (bajados.length) {
+    const rows: any[] = await tx.$queryRawUnsafe(`
+      SELECT l.Lote, l.Clase, ci.Anio FROM Lotes l JOIN Ciclo ci ON ci.CicloId = l.CicloId
+       WHERE (l.Lote, l.Clase) IN (${bajados.map(() => "(?, ?)").join(",")})`,
+      ...bajados.flatMap(l => [l.Lote, l.Clase]));
+    for (const r of rows) anioBajado.set(`${r.Lote}|${r.Clase}`, Number(r.Anio));
+  }
+  return crearLotesDeToma(tx, p, lineas, hay, anioBajado);
+}
+
+/**
+ * Bloquea el piso, normaliza las líneas pedidas y revisa que cada una (y cada termo) alcance contra un
+ * saldo que va bajando. La usan "Crear lotes" y "Mandar a otra área".
+ */
+async function validarDisponible(tx: any, bodega: string, pedidas: LineaToma[]) {
   // Dos encargados tomando a la vez del mismo piso: la disponibilidad se calcula sumando y no se
   // puede bloquear sola, así que se serializa sobre la fila de la bodega.
   await tx.$queryRawUnsafe(`SELECT Codigo FROM BodegaVirtual WHERE Codigo = ? FOR UPDATE`, bodega);
 
-  const lineas = p.lineas.map(l => {
+  const lineas = pedidas.map(l => {
     const kg = r2(Number(l.Kg));
     if (!(kg > 0)) throw new ErrorNegocio(400, `${l.Lote} ${l.Clase}: los kilos deben ser mayores que cero`);
     const termo = l.Termo == null ? "" : String(l.Termo).trim();
@@ -354,19 +376,17 @@ export async function tomarDelPiso(
       usado.set(kt, (usado.get(kt) ?? 0) + l.Kg);
     }
   }
+  return { lineas, hay };
+}
 
-  // Lo bajado de una mesa lleva el código del lote de Destajo, cuya letra es la fecha en que se
-  // trabajó y no la del origen: el año del ciclo se toma del lote del que se bajó.
-  const bajados = lineas.filter(l => hay.get(claveLinea(l))?.EsBajado);
-  const anioBajado = new Map<string, number>();
-  if (bajados.length) {
-    const rows: any[] = await tx.$queryRawUnsafe(`
-      SELECT l.Lote, l.Clase, ci.Anio FROM Lotes l JOIN Ciclo ci ON ci.CicloId = l.CicloId
-       WHERE (l.Lote, l.Clase) IN (${bajados.map(() => "(?, ?)").join(",")})`,
-      ...bajados.flatMap(l => [l.Lote, l.Clase]));
-    for (const r of rows) anioBajado.set(`${r.Lote}|${r.Clase}`, Number(r.Anio));
-  }
+type LineaValida = Awaited<ReturnType<typeof validarDisponible>>["lineas"][number];
+type SaldoLinea = Awaited<ReturnType<typeof saldoLineas>>[number];
 
+async function crearLotesDeToma(
+  tx: any, p: { bodega: string; unificar: boolean; baseLote?: string | null; fecha: string; operador: string },
+  lineas: LineaValida[], hay: Map<string, SaldoLinea>, anioBajado: Map<string, number>,
+) {
+  const { bodega, fecha, operador } = p;
   // A qué lote de Destajo va cada línea.
   const piscinas = await cargarPiscinas(tx);
   const porId = new Map(piscinas.map(x => [x.PiscinaId, x]));
@@ -476,6 +496,56 @@ export async function tomarDelPiso(
     VALUES ${filas.join(",")}`, ...args);
 
   return { ok: true, lotes: creados };
+}
+
+// ── Mandar a otra área ──────────────────────────────────────────────────────────────────────────
+// Lo que está al piso y no se va a pelar (usuario, 16 dic 2026: un sobrante bajado de la mesa que se
+// llevaron al Túnel sin trabajarlo) se traslada COMPLETO, sin crear lote, al piso de otra área: un
+// TRASLADO con el mismo lote, clase, talla, fecha, remisión y termo. Allí aparece como cualquier otra
+// entrada y lo toma el área que lo recibe. Antes se resolvía con un ajuste, que lo daba por perdido.
+//
+// Destino: cualquier bodega virtual activa con piso, salvo ésta y las que tienen su propia forma de
+// entrar (Recepción y Descongelado: por remisión; Sobrantes: con código SB-####).
+const NO_RECIBEN_TRASLADO = ["RECEPCION", "DESCONGELADO", "BODEGA_SOBRANTES"];
+
+export async function destinosTraslado(client: any, bodega: string) {
+  const fuera = [...NO_RECIBEN_TRASLADO, bodega];
+  return client.$queryRawUnsafe(`
+    SELECT Codigo, Nombre FROM BodegaVirtual
+     WHERE Activo = 1 AND LlevaPiso = 1 AND Codigo NOT IN (${enLista(fuera)})
+     ORDER BY Orden, Nombre`, ...fuera) as Promise<any[]>;
+}
+
+export async function mandarDelPiso(
+  tx: any, p: { bodega: string; destino: string; lineas: LineaToma[]; nota?: string | null; fecha: string; operador: string }
+) {
+  const { bodega, destino, fecha, operador } = p;
+  if (!BODEGAS_CON_DESTAJO.includes(bodega)) throw new ErrorNegocio(400, `${bodega} no alimenta Destajo`);
+  if (!p.lineas.length) throw new ErrorNegocio(400, "No escogió nada del piso");
+  const [dest] = (await destinosTraslado(tx, bodega)).filter((d: any) => d.Codigo === destino);
+  if (!dest) throw new ErrorNegocio(400, "Escoja a qué área se manda");
+  const [orig]: any[] = await tx.$queryRawUnsafe(`SELECT Nombre FROM BodegaVirtual WHERE Codigo = ?`, bodega);
+
+  const { lineas, hay } = await validarDisponible(tx, bodega, p.lineas);
+  const nota = p.nota ? String(p.nota).trim() : "";
+  const motivo = `Mandado del piso de ${orig?.Nombre ?? bodega} a ${dest.Nombre}${nota ? `: ${nota}` : ""}`.slice(0, 200);
+
+  const filas: string[] = [], args: any[] = [];
+  for (const l of lineas) {
+    const s = hay.get(claveLinea(l));
+    let masters: number | null = null;
+    if (s?.Masters && s.KgPorMaster) {
+      masters = l.Kg >= s.Kg - 0.001 ? s.Masters : Math.min(s.Masters, Math.round(l.Kg / s.KgPorMaster));
+    }
+    filas.push("('TRASLADO',?,?,?,?,?,?,?,?,?,?,'KG',?,?,?,?,?,?)");
+    args.push(fecha, nowGT(), bodega, destino, l.RemisionId, l.Lote, l.Clase, l.Talla, l.FechaLote, l.Kg, l.Kg,
+              masters, s?.KgPorMaster ?? null, l.Termo, motivo, operador);
+  }
+  await tx.$executeRawUnsafe(`
+    INSERT INTO MovimientoPiso (Tipo, FechaProduccion, FechaHora, BodegaOrigen, BodegaDestino, RemisionId, Lote, Clase, Talla,
+                                FechaLote, Peso, UM, PesoKg, Masters, KgPorMaster, NumeroTermo, Motivo, RegistradoPor)
+    VALUES ${filas.join(",")}`, ...args);
+  return { ok: true, Destino: dest.Nombre, Lineas: lineas.length, Kg: r2(lineas.reduce((x, l) => x + l.Kg, 0)) };
 }
 
 // ── Bajar al piso y descarte ────────────────────────────────────────────────────────────────────

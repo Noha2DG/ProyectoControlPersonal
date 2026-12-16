@@ -8,6 +8,7 @@ import { hoyGT } from "../lib/dateGT.ts";
 import {
   BODEGAS_CON_DESTAJO, ErrorNegocio, saldoParaDestajo, tomarDelPiso, bajarAlPiso, registrarDescarte,
   movimientosDeLote, deshacerMovimiento, cuadreLote, devolverLoteAlPiso, registrarCola, infoCierre,
+  destinosTraslado, mandarDelPiso,
 } from "../lib/destajoPiso.ts";
 
 const router = Router();
@@ -64,6 +65,30 @@ router.post("/tomar", requireAuth, requirePerm("destajo", "crear"), async (req: 
       bodega: String(req.body.Bodega ?? ""), lineas, unificar: !!req.body.Unificar,
       baseLote: req.body.BaseLote ? String(req.body.BaseLote) : null,
       fecha: hoyGT(), operador: getOperador(req),
+    }), TX);
+    res.status(201).json(out);
+  } catch (err: any) {
+    responderError(res, err);
+  }
+});
+
+// GET /api/destajo-piso/destinos?bodega=PELADO — a qué áreas se puede mandar lo que está al piso.
+router.get("/destinos", requireAuth, requirePerm("destajo", "ver"), async (req: Request, res: Response) => {
+  try {
+    res.json(await destinosTraslado(prisma, String(req.query.bodega ?? "")));
+  } catch (err: any) {
+    responderError(res, err);
+  }
+});
+
+// POST /api/destajo-piso/mandar  { Bodega, Destino, Nota?, Lineas: [{ RemisionId, Lote, Clase, Talla, FechaLote, Kg, Termo? }] }
+// Traslada lo escogido, sin crear lote, al piso de otra área (Túnel, Tratamiento, Empaque…).
+router.post("/mandar", requireAuth, requirePerm("destajo", "editar"), async (req: Request, res: Response) => {
+  try {
+    const lineas = Array.isArray(req.body.Lineas) ? req.body.Lineas : [];
+    const out = await prisma.$transaction(tx => mandarDelPiso(tx, {
+      bodega: String(req.body.Bodega ?? ""), destino: String(req.body.Destino ?? ""), lineas,
+      nota: req.body.Nota ? String(req.body.Nota) : null, fecha: hoyGT(), operador: getOperador(req),
     }), TX);
     res.status(201).json(out);
   } catch (err: any) {
