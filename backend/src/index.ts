@@ -35,6 +35,7 @@ import disenoEtiquetaClienteRouter from "./routes/disenoEtiquetaCliente.ts";
 import palletsRouter from "./routes/pallets.ts";
 import bodegasRouter from "./routes/bodegas.ts";
 import bodegaFisicaRouter from "./routes/bodegaFisica.ts";
+import inventarioFisicoRouter from "./routes/inventarioFisico.ts";
 import remisionesRouter from "./routes/remisiones.ts";
 import liberacionMPRouter from "./routes/liberacionMP.ts";
 import gerenciaRouter from "./routes/gerencia.ts";
@@ -121,6 +122,7 @@ app.use("/api/bodegas", bodegasRouter);
 // Se puede quitar cuando ya nadie tenga la pantalla de polines cargada de la versión anterior.
 app.use("/api/bodega-virtual", bodegasRouter);
 app.use("/api/bodega-fisica", bodegaFisicaRouter);
+app.use("/api/inventario-fisico", inventarioFisicoRouter);
 app.use("/api/remisiones", remisionesRouter);
 app.use("/api/liberacion-mp", liberacionMPRouter);
 app.use("/api/gerencia", gerenciaRouter);

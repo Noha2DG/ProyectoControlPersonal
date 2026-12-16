@@ -286,7 +286,7 @@ router.get("/existencias", requireAuth, requirePerm("bodega", "ver"), async (_re
       LEFT JOIN Subcliente sub ON ped.CodigoCliente = sub.CodigoCliente AND ped.CodigoSubcliente = sub.CodigoSubcliente
       LEFT JOIN Areas ar ON oe.AreaCodigo = ar.Codigo
       LEFT JOIN Posiciones pos ON p.PosicionId = pos.PosicionId
-      WHERE m.Estatus <> 'Salido'
+      WHERE m.Estatus = 'EnBodega'
       GROUP BY ped.CodigoPedido, ped.Descripcion, cli.RazonSocial, sub.RazonSocial, dp.Clase, pc.Descripcion, dp.Talla, ta.Descripcion,
                p.PalletId, p.Codigo, p.Estatus, pr.Descripcion, oe.FechaProduccion, oe.Lote, oe.AreaCodigo, ar.Nombre,
                p.PosicionId, pos.Codigo
@@ -355,7 +355,7 @@ async function consultarSueltos() {
       JOIN Pedidos ped ON dp.CodigoPedido = ped.CodigoPedido
       JOIN Clientes cli ON ped.CodigoCliente = cli.Codigo
       LEFT JOIN BodegaVirtual bv ON p.BodegaVirtualCodigo = bv.Codigo
-      WHERE p.Estatus = 'Abierto' AND m.Estatus <> 'Salido'
+      WHERE p.Estatus = 'Abierto' AND m.Estatus = 'EnBodega'
       GROUP BY p.PalletId, p.Codigo, p.Estatus, bv.Nombre, p.CreadoEn
       ) t
       ORDER BY t.UltimoCambio ASC

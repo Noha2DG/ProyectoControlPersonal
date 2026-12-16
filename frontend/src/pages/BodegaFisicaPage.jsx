@@ -1,8 +1,12 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { authHeader, usePuede } from "../context/AuthContext.jsx";
+import { authHeader, usePuede, useAuth } from "../context/AuthContext.jsx";
 import AvisoModal from "../components/AvisoModal.jsx";
 import { useAviso } from "../hooks/useAviso.js";
 import { fmtFechaHora } from "../utils/fecha.js";
+import {
+  EstacionConteo, PanelInventario, PadronRack, EnConteoLista, DiferenciasModal, CierreModal, BarraSinInventario,
+} from "../components/inventario/InventarioFisico.jsx";
+import { useInventario, useEstacionConteo, descargarReporte, iniciarInventario } from "../components/inventario/inventarioApi.js";
 
 const API = "/api/bodega-fisica";
 
@@ -57,7 +61,25 @@ function nombreCorto(nombre) {
 
 // ── Botón de un rack en la vista general: nombre y ocupación (o libres, al ubicar). Sin mini-plano
 // de posiciones: el usuario lo quitó por ocupar espacio (14 dic 2026); el detalle está en el rack. ──
-function BotonRack({ rack, posPorClave, activo, ubicando, coincide, onClick }) {
+function BotonRack({ rack, posPorClave, activo, ubicando, coincide, progreso, onClick }) {
+  // Modo Contar: el botón muestra el avance del inventario en ese rack (morado = contado).
+  if (progreso !== undefined) {
+    const total = progreso?.Total ?? 0;
+    const hechos = progreso?.Contado ?? 0;
+    const pctInv = total ? (hechos / total) * 100 : 0;
+    return (
+      <button onClick={onClick}
+        aria-label={`${rack.Nombre}: ${hechos} de ${total} polines contados${progreso?.Vaciado ? ", vaciado" : ""}`}
+        title={total ? `${hechos} contados · ${progreso.SinContar} sin contar · ${progreso.EnConteo} en conteo · ${progreso.PorLocalizar} por localizar` : "Sin polines del inventario"}
+        className={`relative overflow-hidden min-h-[52px] rounded-xl border-2 px-2 py-1.5 flex flex-col items-center justify-center gap-1 transition bg-white ${
+          progreso?.PorLocalizar ? "border-red-400" : "border-violet-200 hover:border-violet-500"} ${total ? "" : "opacity-50"} ${activo ? "outline outline-[3px] outline-offset-2 outline-slate-900" : ""}`}>
+        <span className="absolute inset-y-0 left-0 bg-violet-200" style={{ width: `${pctInv}%` }} aria-hidden="true" />
+        {progreso?.Vaciado && <span className="absolute top-0.5 right-1 text-[10px] font-black text-slate-800" title="Rack marcado vacío">✓</span>}
+        <span className="relative text-sm font-extrabold text-slate-900 leading-none">{nombreCorto(rack.Nombre)}</span>
+        <span className="relative text-[11px] font-semibold text-slate-700 tabular-nums leading-none">{total ? `${hechos}/${total}` : "—"}</span>
+      </button>
+    );
+  }
   let ocupadas = 0, libres = 0;
   for (let n = 1; n <= rack.Niveles; n++) {
     for (let p = 1; p <= rack.PosicionesPorNivel; p++) {
@@ -174,7 +196,23 @@ function CasillaPosicion({ pos, contenido, seleccionada, consultada, ubicando, b
 export default function BodegaFisicaPage() {
   const puedeUbicar = usePuede("bodega", "escanear");
   const puedeEditar = usePuede("bodega", "editar");
+  const puedeSupervisar = usePuede("bodega", "inventario");
+  const esAdmin = useAuth()?.user?.rol === "admin";
   const { aviso, mostrarAlerta, pedirConfirmacion, cerrar } = useAviso();
+
+  // Inventario físico: cada tablet elige su modo (la de la estación de conteo queda en "Contar",
+  // la del montacargas en "Ubicar"); se recuerda en el equipo.
+  const { inv, recargar: recargarInv } = useInventario();
+  const hayInventario = !!inv?.Inventario;
+  const [modo, setModo] = useState(() => localStorage.getItem("bodega_modo") === "contar" ? "contar" : "ubicar");
+  useEffect(() => { localStorage.setItem("bodega_modo", modo); }, [modo]);
+  const contando = hayInventario && puedeUbicar && modo === "contar";
+  const [versionInv, setVersionInv] = useState(0);
+  const cambioInventario = useCallback(() => { recargarInv(); setVersionInv(v => v + 1); }, [recargarInv]);
+  const est = useEstacionConteo(cambioInventario);
+  const [verSinPosicion, setVerSinPosicion] = useState(false);
+  const [modalInv, setModalInv] = useState(null);           // "diferencias" | "cierre"
+  const porContar = useMemo(() => new Set(inv?.PorContarIds ?? []), [inv]);
 
   const [mapa, setMapa] = useState({ Racks: [], Posiciones: [] });
   const [pendientes, setPendientes] = useState([]);
@@ -297,7 +335,9 @@ export default function BodegaFisicaPage() {
   const cargarPallet = (fila) => {
     setPalletActivo(fila);
     setSeleccion(null);
-    setMensaje({ ok: true, texto: `${fila.Codigo} — ${fila.CantidadMasters} masters · ${fila.PesoKg.toFixed(2)} kg. Elige un rack verde y una posición disponible.` });
+    // Con inventario abierto se avisa (sin bloquear) si el polín todavía no pasó por la estación.
+    const sinContar = porContar.has(fila.PalletId) ? " ⚠ No se ha contado en el inventario: pásalo por la estación de conteo." : "";
+    setMensaje({ ok: true, texto: `${fila.Codigo} — ${fila.CantidadMasters} masters · ${fila.PesoKg.toFixed(2)} kg. Elige un rack verde y una posición disponible.${sinContar}` });
   };
 
   const abrirRack = (rackId) => {
@@ -313,9 +353,61 @@ export default function BodegaFisicaPage() {
     setMotivoAccion("");
   };
 
-  const handleEscanear = (e) => {
+  const handleEscanear = async (e) => {
     e.preventDefault();
+    if (contando) {
+      const valor = valorEscaneo.trim().toUpperCase();
+      if (!valor || enviando) return;
+      setEnviando(true);
+      try { setMensaje(await est.escanear(valor)); } finally { setEnviando(false); }
+      return;
+    }
     buscarCodigo(valorEscaneo);
+  };
+
+  const cambiarModo = (m) => {
+    setModo(m);
+    setPalletActivo(null);
+    setSeleccion(null);
+    setMensaje(null);
+    setValorEscaneo("");
+  };
+
+  // Desde la estación: el polín contado sube a una posición con el flujo de ubicar de siempre.
+  const subirDesdeConteo = async (codigo) => {
+    const res = await fetch(`${API}/pendientes`, { headers: authHeader() });
+    const lista = res.ok ? await res.json() : [];
+    if (Array.isArray(lista)) setPendientes(lista);
+    const fila = Array.isArray(lista) ? lista.find(p => p.Codigo === codigo) : null;
+    est.cerrar();
+    setModo("ubicar");
+    if (fila) { setValorEscaneo(codigo); cargarPallet(fila); }
+    else setMensaje({ ok: false, texto: `${codigo} no aparece en pendientes de ubicar — recarga la pantalla.` });
+    await fetchTodo();
+  };
+
+  const abrirEnEstacion = async (palletId) => {
+    try { const d = await est.abrir(palletId, true); setValorEscaneo(d.Pallet.Codigo); setMensaje(null); }
+    catch (err) { await mostrarAlerta(err.message); }
+  };
+
+  const handleIniciarInventario = async () => {
+    const ok = await pedirConfirmacion(
+      "¿Iniciar el inventario físico?\n\nLa lista a contar serán TODOS los polines cerrados con producto en este momento: los de los racks y los que están sin posición. Lo que se cierre después no se cuenta.\n\nLa bodega sigue trabajando normal (ubicar, bajar, remisiones).",
+      { textoConfirmar: "Iniciar inventario" });
+    if (!ok) return;
+    try {
+      const r = await iniciarInventario();
+      await mostrarAlerta(`Inventario #${r.InventarioId} iniciado con ${r.Polines} polines por contar.`, "exito");
+      cambioInventario();
+      setModo("contar");
+    } catch (err) {
+      await mostrarAlerta(err.message);
+    }
+  };
+
+  const handleReporte = async (id) => {
+    try { await descargarReporte(id); } catch (err) { await mostrarAlerta(err.message); }
   };
 
   const buscarCodigo = (texto) => {
@@ -548,7 +640,20 @@ export default function BodegaFisicaPage() {
             )}
           </section>
 
-          <section className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-col justify-center gap-1.5">
+          <section className={`rounded-2xl px-4 py-3 flex flex-col justify-center gap-1.5 ${contando ? "bg-violet-50 border-2 border-violet-500" : "bg-white border border-slate-200"}`}>
+            {hayInventario && puedeUbicar && (
+              <div role="radiogroup" aria-label="Modo de la estación" className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100">
+                {[["ubicar", "Ubicar"], ["contar", "Contar (inventario)"]].map(([m, txt]) => (
+                  <button key={m} role="radio" aria-checked={modo === m} onClick={() => cambiarModo(m)}
+                    className={`min-h-[36px] rounded-lg text-sm font-bold transition ${modo === m
+                      ? (m === "contar" ? "bg-violet-700 text-white" : "bg-blue-700 text-white")
+                      : "text-slate-600 hover:bg-white"}`}>{txt}</button>
+                ))}
+              </div>
+            )}
+            {contando ? (
+              <p className="text-[11px] font-bold uppercase tracking-wider text-violet-800">Inventario — escanea la hoja del polín o sus cajas</p>
+            ) : (
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Escanear polín</p>
               <div className="flex gap-1.5 text-[11px] text-slate-500">
@@ -559,12 +664,14 @@ export default function BodegaFisicaPage() {
                 <span className={seleccion ? "font-semibold text-blue-700" : ""}>3 Confirmar</span>
               </div>
             </div>
+            )}
             <form onSubmit={handleEscanear}>
               <label htmlFor="escaneo-ubicar" className="sr-only">Escanea la hoja del pallet</label>
               <input id="escaneo-ubicar" ref={inputRef} type="text" value={valorEscaneo} onChange={e => setValorEscaneo(e.target.value)}
                 autoFocus disabled={!puedeUbicar}
-                placeholder="Escanea la hoja del pallet..."
-                className="w-full min-h-[40px] border-2 border-slate-300 rounded-xl px-3 py-1.5 text-base font-mono focus:outline-none focus:border-blue-500 disabled:bg-slate-50" />
+                placeholder={contando ? (est.detalle?.Pallet?.EstatusInventario === "EnConteo" ? `Caja de ${est.detalle.Pallet.Codigo}...` : "Hoja del polín...") : "Escanea la hoja del pallet..."}
+                className={`w-full min-h-[40px] border-2 rounded-xl px-3 py-1.5 text-base font-mono focus:outline-none disabled:bg-slate-50 ${
+                  contando ? "border-violet-400 focus:border-violet-700 bg-white" : "border-slate-300 focus:border-blue-500"}`} />
             </form>
             {!puedeUbicar && <p className="text-xs font-semibold text-amber-700">No tienes permiso para ubicar pallets — solo consulta.</p>}
             {mensaje && (
@@ -576,6 +683,11 @@ export default function BodegaFisicaPage() {
             )}
           </section>
 
+          {contando ? (
+            <PanelInventario inv={inv} puedeSupervisar={puedeSupervisar} esAdmin={esAdmin}
+              onDiferencias={() => setModalInv("diferencias")} onCierre={() => setModalInv("cierre")}
+              onReporte={() => handleReporte(inv.Inventario.InventarioId)} />
+          ) : (
           <section aria-label="Buscar producto en racks"
             className={`lg:col-span-2 xl:col-span-1 bg-white rounded-2xl border px-4 py-3 flex flex-col justify-center gap-1.5 ${filtroActivo ? "border-amber-300" : "border-slate-200"}`}>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -611,12 +723,18 @@ export default function BodegaFisicaPage() {
                     </>}
             </p>
           </section>
+          )}
         </div>
+
+        {!hayInventario && inv && (
+          <BarraSinInventario ultimo={inv.Ultimo} puedeSupervisar={puedeSupervisar} esAdmin={esAdmin}
+            onIniciar={handleIniciarInventario} onReporte={handleReporte} onCambio={cambioInventario} mostrarAlerta={mostrarAlerta} />
+        )}
 
         {/* ── Franja de polines abiertos: existen y se pueden despachar, pero no tienen posición y no salen
             en el mapa. Va arriba de los racks y de lado a lado (antes era un panel abajo a la derecha y
             se perdía — usuario, 14 dic 2026). ── */}
-        {sueltos.length > 0 && (() => {
+        {sueltos.length > 0 && !contando && (() => {
           const totalMasters = sueltos.reduce((a, s) => a + s.Masters, 0);
           const rezagados = sueltos.filter(s => (s.Dias ?? 0) >= 1).length;
           const rojo = rezagados > 0;
@@ -677,15 +795,17 @@ export default function BodegaFisicaPage() {
               <div className="flex justify-between text-xs font-semibold text-slate-500">
                 <span>Fila 1</span>
                 <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-                  <span>{ubicando ? `Elige un rack verde para ${palletActivo.Codigo}`
+                  <span>{contando ? "Morado = polines contados del inventario · ✓ = rack marcado vacío · toca un rack para ver sus polines"
+                    : ubicando ? `Elige un rack verde para ${palletActivo.Codigo}`
                     : filtroActivo ? `Racks en ámbar tienen ${etiquetaFiltro} — el número es cuántos polines` : "Toca un rack para verlo"}</span>
                 </span>
               </div>
               <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.max(fila1.length, 1)}, minmax(60px, 1fr))` }}>
                 {fila1.map(r => (
-                  <BotonRack key={r.RackId} rack={r} posPorClave={posPorClave} activo={rackVisibleId === r.RackId}
+                  <BotonRack key={r.RackId} rack={r} posPorClave={posPorClave} activo={rackVisibleId === r.RackId && !(contando && verSinPosicion)}
                     ubicando={ubicando} coincide={resultado ? (resultado.porRack.get(r.RackId) ?? 0) : null}
-                    onClick={() => abrirRack(r.RackId)} />
+                    progreso={contando ? (inv.Racks.find(x => x.RackId === r.RackId) ?? null) : undefined}
+                    onClick={() => { setVerSinPosicion(false); abrirRack(r.RackId); }} />
                 ))}
               </div>
               {fila2.length > 0 && (
@@ -693,19 +813,51 @@ export default function BodegaFisicaPage() {
                   <div className="text-center text-[11px] tracking-[0.3em] text-slate-500 border-y border-dashed border-slate-300 py-1">PASILLO</div>
                   <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.max(fila2.length, 1)}, minmax(60px, 1fr))` }}>
                     {fila2.map(r => (
-                      <BotonRack key={r.RackId} rack={r} posPorClave={posPorClave} activo={rackVisibleId === r.RackId}
+                      <BotonRack key={r.RackId} rack={r} posPorClave={posPorClave} activo={rackVisibleId === r.RackId && !(contando && verSinPosicion)}
                         ubicando={ubicando} coincide={resultado ? (resultado.porRack.get(r.RackId) ?? 0) : null}
-                    onClick={() => abrirRack(r.RackId)} />
+                        progreso={contando ? (inv.Racks.find(x => x.RackId === r.RackId) ?? null) : undefined}
+                        onClick={() => { setVerSinPosicion(false); abrirRack(r.RackId); }} />
                     ))}
                   </div>
                   <p className="text-xs font-semibold text-slate-500">Fila 2 · el {fila2[0].Nombre} queda frente al {fila1[0].Nombre}</p>
                 </>
               )}
+              {contando && (() => {
+                const sp = inv.Racks.find(x => x.RackId == null);
+                if (!sp) return null;
+                return (
+                  <button onClick={() => setVerSinPosicion(true)}
+                    className={`relative overflow-hidden w-full min-h-[40px] rounded-xl border-2 px-3 flex items-center gap-3 text-sm bg-white ${
+                      verSinPosicion ? "outline outline-[3px] outline-offset-2 outline-slate-900" : ""} ${sp.PorLocalizar ? "border-red-400" : "border-violet-200 hover:border-violet-500"}`}>
+                    <span className="absolute inset-y-0 left-0 bg-violet-200" style={{ width: `${sp.Total ? (sp.Contado / sp.Total) * 100 : 0}%` }} aria-hidden="true" />
+                    <span className="relative font-extrabold text-slate-900">Sin posición</span>
+                    <span className="relative text-xs text-slate-700">polines cerrados que no estaban en un rack al iniciar</span>
+                    <span className="relative ml-auto font-bold tabular-nums">{sp.Contado}/{sp.Total}</span>
+                  </button>
+                );
+              })()}
             </>
           )}
         </section>
 
-        <div className="flex flex-wrap gap-4 items-start">
+        {contando && (
+          <div className="flex flex-wrap gap-4 items-start">
+            <div className="flex-[999_1_640px] min-w-0">
+              <EstacionConteo est={est} puedeSupervisar={puedeSupervisar} onSubir={subirDesdeConteo}
+                pedirConfirmacion={pedirConfirmacion} mostrarAlerta={mostrarAlerta} />
+            </div>
+            <aside className="flex-[1_1_320px] space-y-4">
+              <PadronRack key={verSinPosicion ? 0 : rackVisibleId}
+                rackId={verSinPosicion ? 0 : (rackVisibleId ?? 0)}
+                nombre={verSinPosicion ? "Sin posición" : (rackSel?.Nombre ?? "Rack")}
+                inv={inv} puedeSupervisar={puedeSupervisar} onAbrir={abrirEnEstacion} version={versionInv}
+                pedirConfirmacion={pedirConfirmacion} mostrarAlerta={mostrarAlerta} onCambio={() => { cambioInventario(); fetchTodo(); }} />
+              <EnConteoLista inv={inv} onAbrir={abrirEnEstacion} />
+            </aside>
+          </div>
+        )}
+
+        <div className={`flex flex-wrap gap-4 items-start ${contando ? "hidden" : ""}`}>
 
           {/* ── Rack visible: niveles de arriba (4) a abajo (1), posiciones de 8 a 1 ── */}
           <section ref={detalleRef} aria-label="Rack seleccionado"
@@ -1021,6 +1173,22 @@ export default function BodegaFisicaPage() {
         </div>
       )}
 
+      {modalInv === "diferencias" && hayInventario && (
+        <DiferenciasModal inventarioId={inv.Inventario.InventarioId} puedeSupervisar={puedeSupervisar}
+          onCerrar={() => setModalInv(null)} onCambio={() => { cambioInventario(); fetchTodo(); }}
+          pedirConfirmacion={pedirConfirmacion} mostrarAlerta={mostrarAlerta} />
+      )}
+      {modalInv === "cierre" && hayInventario && (
+        <CierreModal onCerrar={() => setModalInv(null)} mostrarAlerta={mostrarAlerta}
+          onCerrado={async (r) => {
+            setModalInv(null);
+            est.cerrar();
+            cambioInventario();
+            fetchTodo();
+            await mostrarAlerta(`Inventario #${r.InventarioId} cerrado. ${r.NoAparecieron} polín(es) no aparecieron · ${r.Ajustados} caja(s) a Ajustes${r.PolinAjuste ? ` (${r.PolinAjuste})` : ""}.`, "exito");
+            handleReporte(r.InventarioId);
+          }} />
+      )}
       {aviso && <AvisoModal {...aviso} onCerrar={() => cerrar(true)} onCancelar={() => cerrar(false)} />}
     </>
   );

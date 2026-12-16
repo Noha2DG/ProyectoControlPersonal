@@ -14,7 +14,7 @@ const fmtFecha = fmtFechaHora;
 // "Cerrado" ("18/09/26"). Un polín puede juntar masters de varios días: se listan todos en vez de
 // dar un rango, porque "11/09/26 al 17/09/26" haría creer que hay producción de cada día intermedio.
 function fechasProduccion(masters) {
-  const enPolin = masters.filter(m => m.Estatus !== "Salido");
+  const enPolin = masters.filter(m => m.Estatus === "EnBodega");
   const dias = [...new Set((enPolin.length ? enPolin : masters).map(m => m.FechaProduccion).filter(Boolean))].sort();
   return dias.map(d => fechaDelBackend(d).toLocaleDateString("es-GT", { dateStyle: "short" })).join(", ");
 }
@@ -67,7 +67,7 @@ function agruparPorCliente(masters) {
 function ContenidoHoja({ pallet, totalKg, totalLb, c = false }) {
   // Lo que está ENCIMA del polín, que es contra lo que se coteja parado frente a él. Los despachados
   // siguen listados abajo como historia, pero sumarlos daría un total que el polín ya no tiene.
-  const enPolin = pallet.Masters.filter(m => m.Estatus !== "Salido").length;
+  const enPolin = pallet.Masters.filter(m => m.Estatus === "EnBodega").length;
   const despachados = pallet.Masters.length - enPolin;
   const grupos = agruparPorCliente(pallet.Masters);
   const produccion = fechasProduccion(pallet.Masters);
@@ -257,7 +257,7 @@ export default function HojaPalletModal({ palletId, onCerrar }) {
   // se imprime con el botón "Imprimir" del encabezado.
 
   // Solo el peso de lo que sigue arriba del polín — ver la nota en ContenidoHoja.
-  const enPolin = pallet?.Masters.filter(m => m.Estatus !== "Salido") ?? [];
+  const enPolin = pallet?.Masters.filter(m => m.Estatus === "EnBodega") ?? [];
   const totalKg = enPolin.reduce((acc, m) => acc + m.PesoMasterKG, 0);
   const totalLb = enPolin.reduce((acc, m) => acc + m.PesoMasterLb, 0);
 

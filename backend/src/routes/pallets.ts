@@ -5,6 +5,7 @@ import { requireAuth, requirePerm, tienePermiso, AuthRequest } from "../middlewa
 import { buscarMasterPorEtiqueta, calcularTechoLinea, MASTER_SELECT, formatearMaster } from "../lib/masters.ts";
 import { normalizarCorrelativo, resolverEtiqueta } from "../lib/correlativo.ts";
 import { contenedorSinLiberarDeOrden, mensajeSoloPolinMP, TIPOS_PRODUCTO } from "../lib/liberacionMP.ts";
+import { cerrarPolinSiVacio, regresarDeAjuste } from "../lib/inventario.ts";
 
 const router = Router();
 
@@ -183,7 +184,7 @@ router.get("/", requireAuth, requirePerm("bodega", "ver"), async (req: Request, 
              -- Lo que SIGUE en el polín vs. lo que ya se despachó. Antes se contaba todo junto, así
              -- que un polín al que una remisión le sacó la mitad seguía mostrándose lleno y no había
              -- cómo detectar los que quedaron a medias ocupando una posición entera.
-             (SELECT COUNT(*) FROM Masters m WHERE m.PalletId = p.PalletId AND m.Estatus <> 'Salido') AS CantidadMasters,
+             (SELECT COUNT(*) FROM Masters m WHERE m.PalletId = p.PalletId AND m.Estatus = 'EnBodega') AS CantidadMasters,
              (SELECT COUNT(*) FROM Masters m WHERE m.PalletId = p.PalletId AND m.Estatus = 'Salido') AS CantidadSalidos,
              -- Un polín puede juntar masters de varios días de producción: se manda el rango y la
              -- pantalla muestra un solo día cuando coinciden.
@@ -299,6 +300,7 @@ async function detallePallet(palletId: number) {
     const masters = await obtenerMastersDePallet(palletId);
     const cantidadMaster = rows[0].CantidadMaster == null ? null : Number(rows[0].CantidadMaster);
     const salidos = masters.filter((m: any) => m.Estatus === "Salido").length;
+    const enBodega = masters.filter((m: any) => m.Estatus === "EnBodega").length;
     // Quién lo subió al rack: último 'INGRESO' del kardex (un polín puede haberse des-ubicado y
     // vuelto a ubicar, así que vale el vigente). Mismo criterio que el mapa de la bodega física.
     const ubic: any[] = rows[0].PosicionId == null ? [] : await prisma.$queryRaw`
@@ -349,7 +351,7 @@ async function detallePallet(palletId: number) {
       UbicadoPor: ubic[0]?.Usuario ?? null, UbicadoEn: ubic[0]?.Fecha ?? null,
       Remisiones: remisiones.map(r => ({ ...r, Masters: Number(r.Masters) })),
       Masters: masters,
-      CantidadMasters: masters.length - salidos, CantidadSalidos: salidos,
+      CantidadMasters: enBodega, CantidadSalidos: salidos,
       Cuadre: calcularCuadre(cantidadMaster, masters.length),
     };
   }
@@ -446,7 +448,7 @@ router.post("/:id/escanear", requireAuth, requirePerm("bodega", "escanear"), asy
     const desdeSellado = req.body.DesdeSellado === true;
     // `as` y no anotación a secas: se asigna DENTRO del callback de la transacción, que TypeScript no
     // sigue, y con la anotación normal lo estrecha a null y marca error al leerlo después.
-    let traslado = null as { PalletOrigen: string; PosicionOrigen: string | null; DesdeSellado: boolean; PosicionLiberada: string | null } | null;
+    let traslado = null as { PalletOrigen: string; PosicionOrigen: string | null; DesdeSellado: boolean; PosicionLiberada: string | null; OrigenTerminado: string | null; RegresoDeAjuste?: boolean } | null;
 
     await prisma.$transaction(async (tx) => {
       const palletRows: any[] = await tx.$queryRaw`
@@ -458,13 +460,13 @@ router.post("/:id/escanear", requireAuth, requirePerm("bodega", "escanear"), asy
       // CantidadMaster es la CAPACIDAD del polín y sí frena el escaneo (decisión del usuario, 8 ago
       // 2026 — antes era solo una meta de referencia que se informaba como "Sobrante"): si se pide
       // el número al crearlo, es porque define cuánto cabe.
-      // Se cuenta lo que está FÍSICAMENTE encima (Estatus <> 'Salido'): si a un polín le despacharon
+      // Se cuenta lo que está FÍSICAMENTE encima (Estatus = 'EnBodega'): si a un polín le despacharon
       // 2 cajas, vuelve a haber lugar para 2. Los polines viejos sin cantidad declarada no tienen tope.
       // El FOR UPDATE de arriba serializa este chequeo contra dos escaneos simultáneos al mismo polín.
       const capacidad = palletRows[0].CantidadMaster == null ? null : Number(palletRows[0].CantidadMaster);
       if (capacidad != null) {
         const carga: any[] = await tx.$queryRaw`
-          SELECT COUNT(*) AS n FROM Masters WHERE PalletId = ${palletId} AND Estatus <> 'Salido'
+          SELECT COUNT(*) AS n FROM Masters WHERE PalletId = ${palletId} AND Estatus = 'EnBodega'
         `;
         if (Number(carga[0].n) >= capacidad) {
           throw new ErrorNegocio(400,
@@ -494,6 +496,17 @@ router.post("/:id/escanear", requireAuth, requirePerm("bodega", "escanear"), asy
       // redundante — reabrir ya deja el polín en condiciones de dar y recibir cajas.)
       const yaEscaneado = await buscarMasterPorEtiqueta(tx, etiquetaId);
       if (yaEscaneado) {
+        // Una caja que el inventario físico dio por faltante (en el polín AJ, EnAjuste) o de baja
+        // apareció: regresa a bodega en este polín, sin permisos especiales ni pasar por Ajustes.
+        if (yaEscaneado.Estatus === "EnAjuste" || yaEscaneado.Estatus === "Baja") {
+          await regresarDeAjuste(tx, {
+            masterId: yaEscaneado.MasterId, palletOrigenId: yaEscaneado.PalletId, palletDestinoId: palletId, operador,
+            motivo: `Apareció: escaneado en el polín ${palletRows[0].Codigo}`,
+          });
+          traslado = { PalletOrigen: yaEscaneado.PalletCodigo, PosicionOrigen: null, DesdeSellado: false,
+                       PosicionLiberada: null, OrigenTerminado: null, RegresoDeAjuste: true };
+          return;
+        }
         if (yaEscaneado.Estatus === "Salido") {
           throw new ErrorNegocio(400,
             `Este master ya salió de bodega${yaEscaneado.RemisionFolio ? ` en la remisión ${yaEscaneado.RemisionFolio}` : ""} — no puede volver a escanearse.`);
@@ -544,17 +557,16 @@ router.post("/:id/escanear", requireAuth, requirePerm("bodega", "escanear"), asy
                     : `Consolidado desde el polín ${yaEscaneado.PalletCodigo}`})
         `;
 
-        // Si al origen no le quedó ni una caja, su casilla del rack se libera — misma regla que al
-        // confirmar una remisión. Una tarima vacía no puede seguir bloqueando una posición. Se
-        // evalúa con NOT EXISTS en la propia consulta para no depender de haber contado bien en JS.
+        // Si a un origen SELLADO no le quedó ni una caja, se da por terminado — misma regla que al
+        // confirmar una remisión: suelta su casilla del rack y deja de ser "Cerrado" (Despachado si
+        // alguna caja salió, Cancelado si no; ver cerrarPolinSiVacio). Antes solo se liberaba la
+        // posición y el polín seguía Cerrado y vacío para siempre: el 16 dic 2026 había 187 así
+        // inflando "por ubicar". Un origen Abierto se queda como está: se está armando.
         let posicionLiberada: string | null = null;
-        if (yaEscaneado.PosicionId != null) {
-          const afectadas = Number(await tx.$executeRaw`
-            UPDATE Pallets SET PosicionId = NULL
-            WHERE PalletId = ${yaEscaneado.PalletId}
-              AND NOT EXISTS (SELECT 1 FROM Masters m WHERE m.PalletId = ${yaEscaneado.PalletId} AND m.Estatus <> 'Salido')
-          `);
-          if (afectadas) posicionLiberada = yaEscaneado.PosicionCodigo;
+        let origenTerminado: string | null = null;
+        if (yaEscaneado.PalletEstatus === "Cerrado") {
+          origenTerminado = await cerrarPolinSiVacio(tx, yaEscaneado.PalletId);
+          if (origenTerminado && yaEscaneado.PosicionId != null) posicionLiberada = yaEscaneado.PosicionCodigo;
         }
 
         traslado = {
@@ -562,6 +574,7 @@ router.post("/:id/escanear", requireAuth, requirePerm("bodega", "escanear"), asy
           PosicionOrigen: yaEscaneado.PosicionCodigo,
           DesdeSellado: yaEscaneado.PalletEstatus !== "Abierto",
           PosicionLiberada: posicionLiberada,
+          OrigenTerminado: origenTerminado,
         };
         return;
       }
@@ -601,6 +614,8 @@ router.post("/:id/escanear", requireAuth, requirePerm("bodega", "escanear"), asy
       PosicionOrigen: traslado?.PosicionOrigen ?? null,
       DesdeSellado: traslado?.DesdeSellado ?? false,
       PosicionLiberada: traslado?.PosicionLiberada ?? null,
+      OrigenTerminado: traslado?.OrigenTerminado ?? null,
+      RegresoDeAjuste: traslado?.RegresoDeAjuste ?? false,
     });
   } catch (err: any) {
     if (err instanceof ErrorNegocio) { res.status(err.status).json({ error: err.message }); return; }
@@ -613,9 +628,19 @@ router.post("/:id/escanear", requireAuth, requirePerm("bodega", "escanear"), asy
 router.post("/:id/cerrar", requireAuth, requirePerm("bodega", "escanear"), async (req: Request, res: Response) => {
   try {
     const palletId = Number(req.params.id);
-    const rows: any[] = await prisma.$queryRaw`SELECT Estatus FROM Pallets WHERE PalletId = ${palletId} LIMIT 1`;
+    const rows: any[] = await prisma.$queryRaw`
+      SELECT p.Codigo, p.Estatus,
+             (SELECT COUNT(*) FROM Masters m WHERE m.PalletId = p.PalletId AND m.Estatus = 'EnBodega') AS enBodega
+      FROM Pallets p WHERE p.PalletId = ${palletId} LIMIT 1
+    `;
     if (!rows.length) { res.status(404).json({ error: "Pallet no encontrado" }); return; }
     if (rows[0].Estatus !== "Abierto") { res.status(400).json({ error: "Este pallet no está abierto" }); return; }
+    // Un polín Cerrado sin cajas queda colgado en "Sin posición" para siempre: no hay nada que
+    // ubicar y nadie lo despacha (16 dic 2026: 195 así). Vacío no se cierra: se elimina o se cancela.
+    if (Number(rows[0].enBodega) === 0) {
+      res.status(400).json({ error: `El polín ${rows[0].Codigo} está vacío: no hay nada que cerrar. Elimínalo (o cancélalo si ya tuvo movimientos).` });
+      return;
+    }
 
     const operador = getOperador(req);
     await prisma.$executeRaw`
@@ -679,7 +704,7 @@ router.put("/:id/capacidad", requireAuth, requirePerm("bodega", "escanear"), asy
       if (rows[0].Estatus !== "Abierto") throw new ErrorNegocio(400, "Solo se puede ajustar la capacidad de un polín Abierto");
 
       const carga: any[] = await tx.$queryRaw`
-        SELECT COUNT(*) AS n FROM Masters WHERE PalletId = ${palletId} AND Estatus <> 'Salido'
+        SELECT COUNT(*) AS n FROM Masters WHERE PalletId = ${palletId} AND Estatus = 'EnBodega'
       `;
       if (nueva < Number(carga[0].n)) {
         throw new ErrorNegocio(400, `El polín ${rows[0].Codigo} ya tiene ${Number(carga[0].n)} master(s) encima — la capacidad no puede quedar por debajo de eso.`);

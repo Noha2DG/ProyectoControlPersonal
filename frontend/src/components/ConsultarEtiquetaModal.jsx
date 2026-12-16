@@ -98,7 +98,7 @@ export default function ConsultarEtiquetaModal({ onCerrar, onAbrirPallet }) {
           {pallet && (() => {
             // Lo que hay ARRIBA del polín, que es contra lo que se coteja: los despachados siguen en
             // la respuesta como historia, pero no son carga actual (misma regla que la hoja del polín).
-            const encima = pallet.Masters.filter(m => m.Estatus !== "Salido");
+            const encima = pallet.Masters.filter(m => m.Estatus === "EnBodega");
             const productos = [...new Set(encima.map(m => `${m.DescripcionProceso} ${m.DescripcionTalla}`))];
             const clientes = [...new Set(encima.map(m => m.NombreCliente))];
             return (

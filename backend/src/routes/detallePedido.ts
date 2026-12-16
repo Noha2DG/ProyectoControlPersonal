@@ -466,7 +466,7 @@ router.get("/avance", requireAuth, requireAnyPerm([["pedidos", "ver"], ["etiquet
     // escanearse en la remisión (28 oct 2026).
     const fisicos: any[] = await prisma.$queryRawUnsafe(`
       SELECT oe.DetalleId,
-             SUM(CASE WHEN m.Estatus <> 'Salido' THEN 1 ELSE 0 END) AS enBodega,
+             SUM(CASE WHEN m.Estatus = 'EnBodega' THEN 1 ELSE 0 END) AS enBodega,
              SUM(CASE WHEN m.Estatus = 'Salido' AND sv.Destino = 'Cliente' THEN 1 ELSE 0 END) AS despachado
       FROM Masters m
       JOIN EtiquetaImpresa ei ON ei.EtiquetaId = m.EtiquetaId
@@ -654,7 +654,7 @@ router.get("/cuadre", requireAuth, requireAnyPerm([["pedidos", "ver"], ["etiquet
         -- Los traslados internos (Destino 'Area') siguen sin contar, como se decidió el 28 oct.
         -- Hay a lo sumo una remisión vigente por master (UNIQUE (MasterId, Vigente)): no duplica.
         SELECT oe.DetalleId,
-               SUM(CASE WHEN m.Estatus <> 'Salido' THEN 1 ELSE 0 END) AS enBodega,
+               SUM(CASE WHEN m.Estatus = 'EnBodega' THEN 1 ELSE 0 END) AS enBodega,
                SUM(CASE WHEN m.Estatus = 'Salido' AND sv.Destino = 'Cliente' THEN 1 ELSE 0 END) AS cargado
         FROM Masters m
         JOIN EtiquetaImpresa ei ON ei.EtiquetaId = m.EtiquetaId

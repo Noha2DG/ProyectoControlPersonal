@@ -275,7 +275,7 @@ async function calcularResumen(detalleId: number, excluirOrdenId?: number) {
     SELECT COUNT(*) AS n FROM Masters m
     JOIN EtiquetaImpresa ei ON m.EtiquetaId = ei.EtiquetaId
     JOIN OrdenEtiquetado oe ON ei.OrdenId = oe.OrdenId
-    WHERE oe.DetalleId = ${detalleId} AND m.Estatus <> 'Salido'
+    WHERE oe.DetalleId = ${detalleId} AND m.Estatus = 'EnBodega'
   `;
   // Lo escaneado de la captura que se edita no cuenta: su nueva cantidad ya lo incluye.
   const escaneadoOtrasRows: any[] = await prisma.$queryRawUnsafe(`

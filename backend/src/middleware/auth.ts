@@ -21,7 +21,9 @@ export interface Permisos {
   // `trasladar` va aparte de `editar` porque mueve cajas de un polin SELLADO (cerrado y ya ubicado
   // en el rack) a otro sin des-ubicarlo. `editar` es la operacion diaria —armar y corregir polines
   // abiertos— y la tiene toda la cuadrilla; romper el sello de uno posicionado es de unos pocos.
-  bodega?:         { ver?: boolean; escanear?: boolean; editar?: boolean; trasladar?: boolean; eliminar?: boolean };
+  // `inventario`: supervisor del inventario físico (iniciar, rack vacío, mandar faltantes a Ajustes).
+  // Contar usa `escanear`; cerrar el inventario y las bajas definitivas son solo del rol admin.
+  bodega?:         { ver?: boolean; escanear?: boolean; editar?: boolean; trasladar?: boolean; eliminar?: boolean; inventario?: boolean };
   // `anular` va aparte de `editar` y de `eliminar` a propósito: anular una remisión confirmada
   // devuelve al inventario producto que YA SALIÓ físicamente de la planta. Es la válvula de escape
   // del módulo (mismo criterio con que `bodega.editar` gobierna desubicar/desarmar, y no `escanear`).

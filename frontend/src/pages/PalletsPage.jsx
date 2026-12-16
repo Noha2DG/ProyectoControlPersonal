@@ -144,7 +144,7 @@ function PanelEscaneo({ palletId, onClose, onCambio }) {
   const puedeQuitar = abierto && puedeEditar;
   // "Encima del polín" = lo que no salió. Es la base tanto del contador como del cupo, porque una
   // caja despachada libera lugar físico real.
-  const enPolin = pallet?.Masters.filter(m => m.Estatus !== "Salido").length ?? 0;
+  const enPolin = pallet?.Masters.filter(m => m.Estatus === "EnBodega").length ?? 0;
   const cupoLibre = pallet?.CantidadMaster != null ? Math.max(0, pallet.CantidadMaster - enPolin) : null;
   const MASTERS_COLS = puedeQuitar ? [...MASTERS_COLS_BASE, "acciones"] : MASTERS_COLS_BASE;
 
@@ -165,7 +165,9 @@ function PanelEscaneo({ palletId, onClose, onCambio }) {
         const m = data.Master;
         // Un traslado se ve distinto de un ingreso nuevo: si la caja vino de otro polín, el operador
         // tiene que notarlo (no es producción recién escaneada, es sobrante consolidado).
-        const origen = data.Traslado ? ` · trasladado desde ${data.PalletOrigen}` : "";
+        // Si estaba en Ajustes (faltó en el inventario físico) se dice tal cual: apareció y regresó.
+        const origen = data.RegresoDeAjuste ? ` · apareció: regresó de Ajustes (${data.PalletOrigen})`
+          : data.Traslado ? ` · trasladado desde ${data.PalletOrigen}` : "";
         setMensaje({ ok: true, texto: `${m.Correlativo} — ${m.CodigoPedido} · ${m.NombreCliente}${m.NombreSubcliente ? "-" + m.NombreSubcliente : ""} · Lote ${m.Lote}${origen}` });
         // Se agrega el master ya devuelto por /escanear en vez de volver a pedir GET /:id — ese
         // endpoint reconstruye TODOS los masters del pallet con un join de 8 tablas, y repetirlo en
@@ -265,7 +267,10 @@ function PanelEscaneo({ palletId, onClose, onCambio }) {
     // Que el polín de origen se haya quedado vacío es noticia: su casilla del rack acaba de
     // liberarse y quien está en piso tiene que saberlo para bajar la tarima.
     const liberada = data.PosicionLiberada ? ` · quedó libre ${data.PosicionLiberada}` : "";
-    return `${m.Correlativo} — ${m.NombreCliente}${m.NombreSubcliente ? "-" + m.NombreSubcliente : ""} · ${m.DescripcionProceso} ${m.DescripcionTalla}${desde}${liberada}`;
+    // El origen se quedó sin cajas: ya no está en bodega (despachado o cancelado), así que no
+    // vuelve a aparecer en "Sin posición" esperando una tarima que ya no existe.
+    const terminado = data.OrigenTerminado ? ` · ${data.PalletOrigen} quedó vacío (${data.OrigenTerminado.toLowerCase()})` : "";
+    return `${m.Correlativo} — ${m.NombreCliente}${m.NombreSubcliente ? "-" + m.NombreSubcliente : ""} · ${m.DescripcionProceso} ${m.DescripcionTalla}${desde}${liberada}${terminado}`;
   };
 
   const quitarEscaneando = async (valor) => {
@@ -429,7 +434,7 @@ function PanelEscaneo({ palletId, onClose, onCambio }) {
                       <div className="text-[10px] text-blue-500 whitespace-nowrap">
                         {/* Solo el peso de lo que sigue arriba: sumar los despachados daría un peso
                             que el polín ya no tiene. */}
-                        {(pallet?.Masters.filter(m => m.Estatus !== "Salido").reduce((acc, m) => acc + m.PesoMasterKG, 0) ?? 0).toFixed(2)} kg acumulados
+                        {(pallet?.Masters.filter(m => m.Estatus === "EnBodega").reduce((acc, m) => acc + m.PesoMasterKG, 0) ?? 0).toFixed(2)} kg acumulados
                       </div>
                     </div>
                   </div>

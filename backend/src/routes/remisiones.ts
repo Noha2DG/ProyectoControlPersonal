@@ -320,7 +320,7 @@ router.get("/disponibles/masters", requireAuth, requirePerm("remisiones", "ver")
     // Clientes y juntaba todos los masters de todos los clientes antes de ordenar.
     const rows: any[] = await prisma.$queryRawUnsafe(`
       ${MASTER_SELECT.replace(/SELECT/, "SELECT STRAIGHT_JOIN")}
-      WHERE m.Estatus <> 'Salido'
+      WHERE m.Estatus = 'EnBodega'
         AND NOT EXISTS (SELECT 1 FROM RemisionDetalle rd WHERE rd.MasterId = m.MasterId AND rd.Vigente = 1)
         ${filtro}
       ORDER BY m.MasterId ASC LIMIT 300
@@ -846,7 +846,7 @@ async function sacarDeBodega(tx: any, remision: { RemisionId: number; Folio: str
   const lineas: any[] = await tx.$queryRawUnsafe(`
     SELECT m.MasterId, m.PalletId, p.PosicionId
     FROM Masters m JOIN Pallets p ON m.PalletId = p.PalletId
-    WHERE m.MasterId IN (${masterIds.map(() => "?").join(",")}) AND m.Estatus <> 'Salido'
+    WHERE m.MasterId IN (${masterIds.map(() => "?").join(",")}) AND m.Estatus = 'EnBodega'
     FOR UPDATE`, ...masterIds);
   if (!lineas.length) return;
 
@@ -872,7 +872,7 @@ async function sacarDeBodega(tx: any, remision: { RemisionId: number; Folio: str
       UPDATE Pallets SET Estatus = 'Despachado', PosicionId = NULL
       WHERE PalletId = ${palletId}
         AND Estatus = 'Cerrado'
-        AND NOT EXISTS (SELECT 1 FROM Masters m WHERE m.PalletId = ${palletId} AND m.Estatus <> 'Salido')
+        AND NOT EXISTS (SELECT 1 FROM Masters m WHERE m.PalletId = ${palletId} AND m.Estatus = 'EnBodega')
     `;
   }
 }
@@ -952,7 +952,7 @@ export async function rebajarBorrador(tx: any, remisionId: number, operador: str
   const remision = await exigirBorrador(tx, remisionId);
   const lineas: any[] = await tx.$queryRaw`
     SELECT rd.MasterId FROM RemisionDetalle rd JOIN Masters m ON m.MasterId = rd.MasterId
-    WHERE rd.RemisionId = ${remisionId} AND rd.Vigente = 1 AND m.Estatus <> 'Salido'
+    WHERE rd.RemisionId = ${remisionId} AND rd.Vigente = 1 AND m.Estatus = 'EnBodega'
   `;
   await sacarDeBodega(tx, remision, lineas.map(l => Number(l.MasterId)), operador);
   return { Folio: remision.Folio as string, Rebajados: lineas.length };
@@ -991,7 +991,7 @@ export async function agregarPallet(
   const masters: any[] = await tx.$queryRaw`
     SELECT m.MasterId FROM Masters m
     WHERE m.PalletId = ${palletId}
-      AND m.Estatus <> 'Salido'
+      AND m.Estatus = 'EnBodega'
       AND NOT EXISTS (SELECT 1 FROM RemisionDetalle rd WHERE rd.MasterId = m.MasterId AND rd.Vigente = 1)
     FOR UPDATE
   `;
@@ -1082,6 +1082,12 @@ export async function agregarMaster(
   `;
   if (tomado.length) throw new ErrorNegocio(400, `Este master ya está en la remisión ${tomado[0].Folio}`);
   if (master.Estatus === "Salido") throw new ErrorNegocio(400, "Este master ya salió de bodega en otra remisión");
+  // Solo sale lo que está en bodega: un master en Ajuste (faltante del inventario físico) no existe
+  // para despachar hasta que se encuentre.
+  if (master.Estatus === "EnAjuste" || master.Estatus === "Baja") {
+    throw new ErrorNegocio(400, "Esta caja faltó en el inventario físico y está en Ajustes. Si apareció, escanéala primero en un polín (Bodega — Pallets) para regresarla a bodega.");
+  }
+  if (master.Estatus !== "EnBodega") throw new ErrorNegocio(400, `Este master no está disponible en bodega (${master.Estatus})`);
 
   const masterId = Number(master.MasterId);
   const bloqueo = await bloqueoDeSalida(tx, [masterId], remision.DestinoSerie);
@@ -1291,7 +1297,7 @@ export async function confirmarRemision(tx: any, remisionId: number, operador: s
 
   // Un master Salido con línea vigente aquí salió por ESTA remisión: el UNIQUE (MasterId, Vigente)
   // no deja que otra lo tenga a la vez.
-  await sacarDeBodega(tx, remision, lineas.filter(l => l.Estatus !== "Salido").map(l => Number(l.MasterId)), operador);
+  await sacarDeBodega(tx, remision, lineas.filter(l => l.Estatus === "EnBodega").map(l => Number(l.MasterId)), operador);
 
   await tx.$executeRaw`
     UPDATE Remisiones SET Estatus = 'Confirmada', ConfirmadaPor = ${operador}, ConfirmadaEn = NOW()
@@ -1370,10 +1376,13 @@ router.post("/:id/anular", requireAuth, requirePerm("remisiones", "anular"), asy
       `;
 
       // El polín vuelve primero a 'Cerrado' si se había despachado entero; recién ahí sus masters
-      // vuelven a ser carga normal suya.
-      const palletIds = [...new Set(lineas.map(l => Number(l.PalletId)))];
-      for (const palletId of palletIds) {
-        await tx.$executeRaw`UPDATE Pallets SET Estatus = 'Cerrado' WHERE PalletId = ${palletId} AND Estatus = 'Despachado'`;
+      // vuelven a ser carga normal suya. Solo cuando las cajas vuelven a SU polín: si van a uno de
+      // retorno, el de origen se quedaría Cerrado y vacío, colgado en "Sin posición" (16 dic 2026).
+      if (palletDestinoId == null) {
+        const palletIds = [...new Set(lineas.map(l => Number(l.PalletId)))];
+        for (const palletId of palletIds) {
+          await tx.$executeRaw`UPDATE Pallets SET Estatus = 'Cerrado' WHERE PalletId = ${palletId} AND Estatus = 'Despachado'`;
+        }
       }
 
       // Anular tiene DOS naturalezas y hasta ago 2026 solo se contemplaba una. Si fue un error
@@ -1398,7 +1407,7 @@ router.post("/:id/anular", requireAuth, requirePerm("remisiones", "anular"), asy
         const capacidad = dest[0].CantidadMaster == null ? null : Number(dest[0].CantidadMaster);
         if (capacidad != null) {
           const carga: any[] = await tx.$queryRaw`
-            SELECT COUNT(*) AS n FROM Masters WHERE PalletId = ${palletDestinoId} AND Estatus <> 'Salido'
+            SELECT COUNT(*) AS n FROM Masters WHERE PalletId = ${palletDestinoId} AND Estatus = 'EnBodega'
           `;
           const libre = capacidad - Number(carga[0].n);
           if (lineas.length > libre) {
@@ -1564,7 +1573,7 @@ export async function devolverMaster(
   }
   const capacidad = dest[0].CantidadMaster == null ? null : Number(dest[0].CantidadMaster);
   if (capacidad != null) {
-    const carga: any[] = await tx.$queryRaw`SELECT COUNT(*) AS n FROM Masters WHERE PalletId = ${palletDestinoId} AND Estatus <> 'Salido'`;
+    const carga: any[] = await tx.$queryRaw`SELECT COUNT(*) AS n FROM Masters WHERE PalletId = ${palletDestinoId} AND Estatus = 'EnBodega'`;
     if (Number(carga[0].n) >= capacidad) {
       throw new ErrorNegocio(400, `El polín ${dest[0].Codigo} ya llegó a su capacidad de ${capacidad} master(s).`);
     }

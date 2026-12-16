@@ -25,8 +25,8 @@ router.get("/", requireAuth, requirePerm("liberar_mp", "ver"), async (_req: Auth
         JOIN Piscina pi ON pi.PiscinaId = l.PiscinaId
         LEFT JOIN (
           SELECT oe.PiscinaId,
-                 SUM(m.Estatus <> 'Salido') AS EnBodega,
-                 SUM(CASE WHEN m.Estatus <> 'Salido' THEN pr.PesoKG * pr.CajasXMaster ELSE 0 END) AS KgEnBodega,
+                 SUM(m.Estatus = 'EnBodega') AS EnBodega,
+                 SUM(CASE WHEN m.Estatus = 'EnBodega' THEN pr.PesoKG * pr.CajasXMaster ELSE 0 END) AS KgEnBodega,
                  SUM(m.Estatus = 'Salido') AS Salidos,
                  DATE_FORMAT(MIN(m.FechaIngreso), '%Y-%m-%d %H:%i') AS PrimerIngreso,
                  GROUP_CONCAT(DISTINCT oe.Lote ORDER BY oe.Lote SEPARATOR ', ') AS Lotes

@@ -43,7 +43,10 @@ const MODULOS = [
   // el rack) a otro, sin des-ubicarlo. Se separa de "editar" —que es la operación diaria de armar y
   // quitar cajas de un polín abierto— porque romper el sello de un polín ya posicionado es de unos
   // pocos, no de toda la cuadrilla. Mismo criterio que "anular" en remisiones.
-  { key: "bodega",         label: "Bodega — Pallets y Escaneo",      acciones: ["ver","escanear","editar","trasladar","eliminar"], grupo: "Operación" },
+  // "inventario" = supervisor del inventario físico: iniciarlo, marcar rack vacío y mandar faltantes a
+  // Ajustes (16 dic 2026). Contar en la estación usa "escanear"; cerrar y dar de baja, solo admin.
+  { key: "bodega",         label: "Bodega — Pallets y Escaneo",      acciones: ["ver","escanear","editar","trasladar","eliminar","inventario"], grupo: "Operación",
+    etiquetas: { inventario: "Inventario físico (supervisor)" } },
   // "anular" es la acción fuerte: devuelve al inventario producto ya despachado. Se separa de
   // "editar" (armar y confirmar, la operación diaria) y de "eliminar" (borrar borradores).
   // "muestra" habilita la remisión "Muestra para análisis" sin dar el poder de liberar contenedores.
