@@ -87,7 +87,7 @@ type LineaToma = { RemisionId: number | null; Lote: string; Clase: string; Talla
  * Clase + Talla, ver loteDelDia). Si ya hay uno ABIERTO de lo mismo, suma ahí: así no se parte el
  * pesaje en dos lotes.
  */
-export async function tomarDelPiso(tx: any, p: { lineas: LineaToma[]; fecha: string; operador: string; unirA?: number | null }) {
+export async function tomarDelPiso(tx: any, p: { lineas: LineaToma[]; fecha: string; operador: string; unirA?: number | null; forzarProducto?: boolean }) {
   if (!p.lineas?.length) throw new ErrorEmpanizado(400, "No escogió nada del piso");
   // Dos personas tomando a la vez: el saldo se calcula sumando, así que se serializa en la bodega.
   await tx.$queryRawUnsafe(`SELECT Codigo FROM BodegaVirtual WHERE Codigo = ? FOR UPDATE`, BODEGA_EMPANIZADO);
@@ -126,7 +126,7 @@ export async function tomarDelPiso(tx: any, p: { lineas: LineaToma[]; fecha: str
   }
 
   const piscinas = await cargarPiscinas(tx);
-  if (p.unirA != null) return unirALote(tx, Number(p.unirA), lineas, piscinas, p.fecha, p.operador);
+  if (p.unirA != null) return unirALote(tx, Number(p.unirA), lineas, piscinas, p.fecha, p.operador, !!p.forzarProducto);
 
   // Un LoteEmpanizado por lote del día + clase + talla: lotes de origen distintos de la misma piscina
   // (llegaron otro día) caen juntos.
@@ -182,7 +182,9 @@ async function insertarTomas(tx: any, id: number, g: any[], fecha: string, opera
 // producto ya viene pelado y tratado (usuario, 27 nov 2026). Lo que se pierde es la ganancia por
 // contenedor de ese lote; de qué lote vino cada kilo queda en el kardex (MovimientoPiso.Lote).
 // Debe ser la misma clase, talla y finca del lote: es el mismo producto con otro código.
-async function unirALote(tx: any, id: number, lineas: (LineaToma & { Termo: string | null })[], piscinas: Piscina[], fecha: string, operador: string) {
+// forzarProducto salta lo de clase, talla y finca: solo desde scripts/unirTermoEmpanizado.ts, para
+// casos que decide el encargado (usuario, 16 dic 2026). La ruta /tomar nunca lo manda.
+async function unirALote(tx: any, id: number, lineas: (LineaToma & { Termo: string | null })[], piscinas: Piscina[], fecha: string, operador: string, forzarProducto = false) {
   const [le]: any[] = await tx.$queryRawUnsafe(
     `SELECT LoteEmpanizadoId, Lote, Clase, Talla, Estado FROM LoteEmpanizado WHERE LoteEmpanizadoId = ? FOR UPDATE`, id);
   if (!le) throw new ErrorEmpanizado(404, "El lote al que quiere unir ya no existe");
@@ -190,6 +192,7 @@ async function unirALote(tx: any, id: number, lineas: (LineaToma & { Termo: stri
   const fincaDe = (lote: string) => descomponerCodigoLote(lote, piscinas)?.piscina.CodigoFinca ?? null;
   const finca = fincaDe(String(le.Lote));
   for (const l of lineas) {
+    if (forzarProducto) break;
     if (l.Clase !== le.Clase || l.Talla !== Number(le.Talla)) {
       throw new ErrorEmpanizado(400, `${l.Lote} ${l.Clase} talla ${l.Talla} no es el mismo producto que ${le.Lote} ${le.Clase} talla ${Number(le.Talla)}: solo se une la misma clase y talla`);
     }
