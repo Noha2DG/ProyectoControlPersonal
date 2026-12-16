@@ -455,6 +455,23 @@ export default function MateriaPrimaPage() {
     trasMovimientoPiso();
   };
 
+  // Reabrir (usuario, 16 dic 2026): a veces falta pesar más después de cerrar. Deshace el traslado
+  // que hizo el cierre; el servidor lo frena si el siguiente proceso ya lo tomó de su piso.
+  const handleReabrirTransaccion = async (t) => {
+    if (!confirm(`¿Abrir otra vez la transacción ${t.DescripcionProceso} ${t.DescripcionTalla}? Lo que se trasladó al cerrarla sale del piso del destino y se vuelve a trasladar al cerrar de nuevo.`)) return;
+    try {
+      const res = await fetch(`/api/transacciones-produccion/${t.TransaccionId}`, {
+        method: "PUT", headers: { "Content-Type": "application/json", ...authHeader() },
+        body: JSON.stringify({ Estado: "Abierta" }),
+      });
+      if (res.ok) { fetchTransacciones(loteSel.Lote, loteSel.Clase); trasMovimientoPiso(); }
+      else { const e = await res.json().catch(() => ({})); alert(e.error || "No se pudo abrir la transacción"); }
+    } catch (err) {
+      console.error("Error al abrir la transacción:", err);
+      alert("No se pudo conectar con el servidor. Revisa tu conexión e intenta de nuevo.");
+    }
+  };
+
   const handleEliminarTransaccion = async (t) => {
     if (!confirm("¿Eliminar esta transacción de producción?")) return;
     try {
@@ -668,6 +685,11 @@ export default function MateriaPrimaPage() {
                             {t.Estado === "Abierta" && puedeEditar && (
                               <button onClick={() => handleCerrarTransaccion(t)}
                                 className="text-amber-600 hover:text-amber-700 text-xs font-medium px-2 py-1 rounded hover:bg-amber-50 transition">Cerrar</button>
+                            )}
+                            {t.Estado === "Cerrada" && puedeEditar && (
+                              <button onClick={() => handleReabrirTransaccion(t)}
+                                title="Para pesar más: vuelve a aparecer en Pesaje por Persona"
+                                className="text-green-700 hover:text-green-800 text-xs font-medium px-2 py-1 rounded hover:bg-green-50 transition">Abrir</button>
                             )}
                             {t.Procesado === 0 && puedeEliminar && (
                               <button onClick={() => handleEliminarTransaccion(t)}
