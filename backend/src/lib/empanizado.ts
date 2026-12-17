@@ -181,7 +181,9 @@ async function insertarTomas(tx: any, id: number, g: any[], fecha: string, opera
 // A propósito SÍ se permite entre contenedores de importación (IM001), que Pelado no unifica: aquí el
 // producto ya viene pelado y tratado (usuario, 27 nov 2026). Lo que se pierde es la ganancia por
 // contenedor de ese lote; de qué lote vino cada kilo queda en el kardex (MovimientoPiso.Lote).
-// Debe ser la misma clase, talla y finca del lote: es el mismo producto con otro código.
+// Cualquier clase y talla: la banda trabaja E53 y E58 de 26/30, 31/35 y 36/40 en UN solo lote del
+// día (usuario, 2–16 dic 2026, se hacía por script). La toma conserva su clase y talla de origen; el
+// lote sigue con la suya. Solo se frena otra finca.
 async function unirALote(tx: any, id: number, lineas: (LineaToma & { Termo: string | null })[], piscinas: Piscina[], fecha: string, operador: string) {
   const [le]: any[] = await tx.$queryRawUnsafe(
     `SELECT LoteEmpanizadoId, Lote, Clase, Talla, Estado FROM LoteEmpanizado WHERE LoteEmpanizadoId = ? FOR UPDATE`, id);
@@ -190,9 +192,6 @@ async function unirALote(tx: any, id: number, lineas: (LineaToma & { Termo: stri
   const fincaDe = (lote: string) => descomponerCodigoLote(lote, piscinas)?.piscina.CodigoFinca ?? null;
   const finca = fincaDe(String(le.Lote));
   for (const l of lineas) {
-    if (l.Clase !== le.Clase || l.Talla !== Number(le.Talla)) {
-      throw new ErrorEmpanizado(400, `${l.Lote} ${l.Clase} talla ${l.Talla} no es el mismo producto que ${le.Lote} ${le.Clase} talla ${Number(le.Talla)}: solo se une la misma clase y talla`);
-    }
     const f = fincaDe(l.Lote);
     if (finca && f && f !== finca) throw new ErrorEmpanizado(400, `${l.Lote} es de otra finca (${f}) que ${le.Lote} (${finca}): no se unen`);
   }

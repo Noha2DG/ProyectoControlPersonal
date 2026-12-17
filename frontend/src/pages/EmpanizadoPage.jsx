@@ -101,8 +101,9 @@ export default function EmpanizadoPage() {
 // Igual que "Tomar del piso" de Destajo (usuario, 23 nov 2026): una fila por lote, con sus TERMOS
 // adentro. Marcar el lote toma todos sus termos; abriéndolo (▸) se escoge termo por termo y se
 // ajustan los kilos. Lo que llega de Tratamiento trae su termo; lo bajado, el termo en que se dejó.
-// "Unir a" suma lo escogido a un lote ABIERTO del mismo producto aunque sea de otro contenedor:
-// cuando uno termina y el siguiente empieza y no se pueden separar (Q012 → Q013, 27 nov 2026).
+// "Unir a" suma lo escogido a un lote ABIERTO aunque sea de otro contenedor, otra clase o talla:
+// cuando uno termina y el siguiente empieza y no se pueden separar (Q012 → Q013, 27 nov 2026), y
+// E53 con E58 de cualquier talla en el lote del día (16 dic 2026).
 function AlPiso({ onTomado }) {
   const puedeEditar = usePuede("empanizado", "editar");
   const [lineas, setLineas] = useState(null);
@@ -144,10 +145,9 @@ function AlPiso({ onTomado }) {
   const todas = !!lineas?.length && elegidas.length === lineas.length;
   const alternarTodas = () => setSel(todas ? {} : Object.fromEntries(lineas.map(l => [l.Clave, nuevaSel(l)])));
 
-  // Se puede unir a un lote abierto de la misma clase y talla que TODO lo escogido.
-  const candidatos = elegidas.length
-    ? abiertos.filter(a => elegidas.every(l => l.Clase === a.Clase && Number(l.Talla) === Number(a.Talla)))
-    : [];
+  // Se puede unir a cualquier lote abierto, aunque sea otra clase o talla: la banda trabaja E53 y E58
+  // de varias tallas en un solo lote del día (usuario, 16 dic 2026). El servidor solo frena otra finca.
+  const candidatos = elegidas.length ? abiertos : [];
   const destino = candidatos.find(a => String(a.LoteEmpanizadoId) === unirA) ?? null;
   useEffect(() => { if (unirA && !destino) setUnirA(""); }, [unirA, destino]);
 
@@ -171,10 +171,10 @@ function AlPiso({ onTomado }) {
   const tomar = async () => {
     if (problema) { setError(problema); return; }
     if (destino) {
-      const otros = [...new Set(elegidas.map(l => l.Lote))].join(", ");
-      if (!window.confirm(`Unir ${kg(kgElegido)} kg de ${otros} al lote ${destino.Lote}.
+      const otros = [...new Set(elegidas.map(l => `${l.Lote} ${l.Clase} ${l.DescripcionTalla}`))].join(", ");
+      if (!window.confirm(`Unir ${kg(kgElegido)} kg de ${otros} al lote ${destino.Lote} ${destino.Clase} ${destino.DescripcionTalla}.
 
-Se pesan y pasan a Túnel como ${destino.Lote}; el registro guarda de qué lote vino cada kilo.`)) return;
+Se pesan y pasan a Túnel como ${destino.Lote}; el registro guarda de qué lote, clase y talla vino cada kilo.`)) return;
     }
     setError(""); setTomando(true);
     try {
@@ -206,7 +206,7 @@ Se pesan y pasan a Túnel como ${destino.Lote}; el registro guarda de qué lote 
               <option value="">Lote del día</option>
               {candidatos.map(a => (
                 <option key={a.LoteEmpanizadoId} value={a.LoteEmpanizadoId}>
-                  Unir a {a.Lote} · {a.Bandejas} bandeja{a.Bandejas !== 1 ? "s" : ""}
+                  Unir a {a.Lote} {a.Clase} {a.DescripcionTalla} · {a.Bandejas} bandeja{a.Bandejas !== 1 ? "s" : ""}
                 </option>
               ))}
             </select>
