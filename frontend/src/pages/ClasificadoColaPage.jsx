@@ -194,7 +194,8 @@ function ModalUnir({ lote, lotes, onConfirmar, onCerrar }) {
   const alternar = (x) => setSel(s => { const n = new Set(s); const k = claveLote(x); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const confirmar = async () => {
     setOcupado(true);
-    await onConfirmar({ Lotes: escogidos.map(x => ({ Lote: x.Lote, Clase: x.Clase })), Base: codigo });
+    // Por sus lotes de ORIGEN: un lote que ya se clasifica se llama con el código del día (17 dic 2026).
+    await onConfirmar({ Lotes: escogidos.flatMap(x => x.Origenes.map(o => ({ Lote: o, Clase: x.Clase }))), Base: codigo });
     setOcupado(false);
   };
   return (
@@ -230,6 +231,8 @@ function ModalUnir({ lote, lotes, onConfirmar, onCerrar }) {
                   <label key={c} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${base === c ? "border-amber-500 bg-amber-50" : "border-gray-200"}`}>
                     <input type="radio" name="base" checked={base === c} onChange={() => setBase(c)} className="accent-amber-600" />
                     <span className="font-mono font-bold">{c}</span>
+                    {(() => { const dia = escogidos.find(x => x.Lote === c)?.CodigoDelDia;
+                      return dia && dia !== c ? <span className="text-xs text-gray-500">→ <b className="font-mono text-gray-800">{dia}</b></span> : null; })()}
                   </label>
                 ))}
               </div>
@@ -1155,6 +1158,13 @@ export default function ClasificadoColaPage() {
                       </button>
                     ) : <p className="font-mono text-lg font-bold"><span className={`px-2 py-0.5 rounded-md ${colorDe(l.Lote).codigo}`}>{l.Lote}</span></p>}
                     <p className="text-xs text-gray-500" title={l.Clase}>{l.DescripcionClase}</p>
+                    {/* Código del día de proceso, como Destajo (17 dic 2026): de qué lote viene, o con cuál sale al tomarlo. */}
+                    {l.LoteId && l.Origenes.length === 1 && l.Origenes[0] !== l.Lote && (
+                      <p className="text-xs text-gray-500 mt-0.5">de <span className="font-mono">{l.Origenes[0]}</span></p>
+                    )}
+                    {!l.LoteId && l.CodigoDelDia && l.CodigoDelDia !== l.Lote && (
+                      <p className="text-xs text-gray-500 mt-0.5">al tomarlo sale como <b className="font-mono text-gray-800">{l.CodigoDelDia}</b></p>
+                    )}
                     {l.Origenes.length > 1 && (
                       <p className="text-xs mt-1 flex flex-wrap gap-1 items-center"><span className="text-amber-700 font-semibold">Unido con</span>
                         {l.Origenes.filter(o => o !== l.Lote).map(o => (

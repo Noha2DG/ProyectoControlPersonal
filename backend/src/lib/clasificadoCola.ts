@@ -26,6 +26,14 @@
 // que falta clasificar + 2 % de lo tomado (antes solo se frenaba al mandar y se llegó a pesar 3,770 kg de
 // 1,991.70 tomados). Un termo NO tiene tope propio: puede pesar más o menos de lo que recibió; el cuadre
 // es del lote. (Se probó un tope por termo el mismo día y el usuario lo quitó.)
+// CÓDIGO DEL LOTE = EL DEL DÍA DE PROCESO (usuario, 17 dic 2026: "la misma función del destajo"): al
+// tomar del piso, el lote de Clasificado sale con el código del día en que se toma, armado como en
+// Destajo (letra del año + día ISO + semana ISO + piscina [+ ciclo]): G646Q014 tomado el jueves 17 dic es
+// G451Q014. Lo que llega al piso conserva su código de origen (ClasificadoLoteOrigen); lo que se manda y el
+// cuadre van con el del día. Si ese día ya hay un lote abierto con ese código y clase, el origen nuevo se le
+// suma, como Destajo suma al lote del día. Lo que se BAJA al piso vuelve con su código de ORIGEN, para que al
+// retomarlo caiga en el mismo lote abierto. Código ilegible o sin el ciclo que pide la piscina: se queda con
+// el de origen.
 // Cada operación escribe en el kardex (MovimientoPiso) y deja enlazados sus renglones en
 // ClasificadoMovimiento (Operacion + Grupo, para deshacerla completa):
 //   TOMAR     CONSUMO   piso CLASIFICADO_COLA → hoja del día    por termo de Descongelado, talla de la ETIQUETA
@@ -44,7 +52,7 @@
 // Fuera de ±2 % pide confirmar y queda marcado (no bloquea), como la alarma de Descongelado. Al mandar, lo
 // mandado puede pasar de lo que entró solo hasta ese 2 %.
 import { saldoLineas, fueraDeTransaccion, MOTIVO_SIN_CLASIFICAR } from "./destajoPiso.ts";
-import { cargarPiscinas, descomponerCodigoLote } from "./codigoLote.ts";
+import { cargarPiscinas, descomponerCodigoLote, componerCodigoLote, piscinaRequiereCiclo } from "./codigoLote.ts";
 
 export const BODEGA = "CLASIFICADO_COLA";
 export const TOLERANCIA = 2;   // % entre lo que entra y lo que sale (usuario, 16 dic 2026)
@@ -140,6 +148,20 @@ async function loteQueTiene(tx: any, lote: string, clase: string) {
   return r ? Number(r.LoteId) : null;
 }
 
+/** El código del lote en el día de proceso, como lo arma Destajo; ilegible o sin ciclo → el de origen. */
+export async function codigoDelDia(client: any, origen: string, fecha: string, piscinas?: any[]) {
+  const d = descomponerCodigoLote(origen, piscinas ?? await cargarPiscinas(client));
+  if (!d || (piscinaRequiereCiclo(d.piscina.Nombre, d.piscina.CodigoFinca) && !d.ciclo)) return origen;
+  return componerCodigoLote(d.piscina.Nombre, fecha, d.ciclo ? String(d.ciclo) : "");
+}
+
+/** El lote abierto con ese código y clase (el del día, que ya se empezó con otro origen). */
+async function loteAbiertoConCodigo(tx: any, codigo: string, clase: string) {
+  const [r]: any[] = await tx.$queryRawUnsafe(
+    `SELECT LoteId FROM ClasificadoLote WHERE Estado = 'Abierto' AND Lote = ? AND Clase = ? ORDER BY LoteId LIMIT 1 FOR UPDATE`, codigo, clase);
+  return r ? Number(r.LoteId) : null;
+}
+
 /** Las líneas del piso de un lote que se clasifica (las de todos sus orígenes, de su clase). */
 async function lineasDe(tx: any, l: { Clase: string; Origenes: string[] }) {
   if (!l.Origenes.length) return [];
@@ -222,7 +244,7 @@ async function cuentasLote(tx: any, loteId: number) {
  * Talla de la etiqueta (la de más kilos de lo tomado) y fecha del lote para lo que sale sin talla de QC
  * (descarte, bajado, merma) y para la fecha de lo mandado: la del propio lote si se tomó de él.
  */
-async function datosDeLote(tx: any, lote: { LoteId: number; Lote: string }) {
+async function datosDeLote(tx: any, lote: { LoteId: number; Lote: string; Origenes?: string[] }) {
   const rows: any[] = await tx.$queryRawUnsafe(`
     SELECT m.Lote, m.Talla, DATE_FORMAT(m.FechaLote, '%Y-%m-%d') AS FechaLote, SUM(m.PesoKg) AS Kg
       FROM ClasificadoMovimiento cm JOIN MovimientoPiso m ON m.MovimientoId = cm.MovimientoId
@@ -230,9 +252,14 @@ async function datosDeLote(tx: any, lote: { LoteId: number; Lote: string }) {
   const porTalla = new Map<number, number>();
   for (const r of rows) porTalla.set(Number(r.Talla), (porTalla.get(Number(r.Talla)) ?? 0) + Number(r.Kg));
   const talla = [...porTalla.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 900;
-  const propias = rows.filter(r => r.Lote === lote.Lote).map(r => r.FechaLote).filter(Boolean).sort();
+  // El lote de origen principal (el de más kilos tomados): con él vuelve al piso lo que se baja. Antes del
+  // código del día (17 dic 2026) el lote se llamaba como su origen, y sigue sirviendo.
+  const porOrigen = new Map<string, number>();
+  for (const r of rows) porOrigen.set(String(r.Lote), (porOrigen.get(String(r.Lote)) ?? 0) + Number(r.Kg));
+  const origen = [...porOrigen.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? lote.Origenes?.[0] ?? lote.Lote;
+  const propias = rows.filter(r => r.Lote === origen).map(r => r.FechaLote).filter(Boolean).sort();
   const todas = rows.map(r => r.FechaLote).filter(Boolean).sort();
-  return { Talla: talla, FechaLote: (propias[0] ?? todas[0] ?? null) as string | null };
+  return { Talla: talla, Origen: origen, FechaLote: (propias[0] ?? todas[0] ?? null) as string | null };
 }
 
 // ── Tablero: lo que hay al piso, por lote, con sus termos abiertos ─────────────────────────────
@@ -330,6 +357,11 @@ export async function tablero(client: any, fecha: string) {
          Awaited<ReturnType<typeof delDia>>, Awaited<ReturnType<typeof movidoAbiertos>>, any[], any[]];
   const { mov, tallas: tallaTomada } = movidos;
   const finca = (lote: string) => descomponerCodigoLote(lote, piscinas)?.piscina.CodigoFinca ?? null;
+  const codigoHoy = (lote: string) => {
+    const d = descomponerCodigoLote(lote, piscinas);
+    if (!d || (piscinaRequiereCiclo(d.piscina.Nombre, d.piscina.CodigoFinca) && !d.ciclo)) return lote;
+    return componerCodigoLote(d.piscina.Nombre, fecha, d.ciclo ? String(d.ciclo) : "");
+  };
 
   // Cada línea del piso va al lote abierto que la tiene; las demás, a un lote "sin empezar" por Lote+Clase.
   const grupos = new Map<string, any>();
@@ -362,6 +394,8 @@ export async function tablero(client: any, fecha: string) {
     const c = g.LoteId == null ? null : cuentas(mov.get(g.LoteId));
     return {
       LoteId: g.LoteId, Lote: g.Lote, Clase: g.Clase, DescripcionClase: g.DescripcionClase ?? g.Termos[0]?.DescripcionClase ?? g.Clase,
+      // Sin empezar: con qué código saldría si se toma hoy.
+      CodigoDelDia: g.LoteId == null ? codigoHoy(g.Lote) : null,
       Origenes: g.Origenes, Finca: finca(g.Lote), CreadoEn: g.CreadoEn,
       // Al piso = lo que todavía no se toma; En proceso = lo tomado que no ha salido (en termos o sin clasificar).
       AlPiso, EnTermos, EnProceso: c?.EnProceso ?? 0, SinClasificar: c ? r2(c.EnProceso - EnTermos) : 0,
@@ -450,7 +484,7 @@ async function loteAbiertoDe(tx: any, p: { LoteId?: any; Lote?: string; Clase?: 
  * El lote en que se trabaja: el LoteId que manden o, con Lote+Clase de un lote del piso, el lote abierto
  * que ya lo tiene (propio o unido a otro); si todavía no se clasifica, aquí empieza (al tomarlo).
  */
-async function loteDeTrabajo(tx: any, p: { LoteId?: any; Lote?: string; Clase?: string; operador: string }) {
+async function loteDeTrabajo(tx: any, p: { LoteId?: any; Lote?: string; Clase?: string; fecha: string; operador: string }) {
   if (p.LoteId != null && p.LoteId !== "") return Number(p.LoteId);
   const lote = String(p.Lote ?? "").trim(), clase = String(p.Clase ?? "").trim();
   if (!lote || !clase) throw new ErrorClasificado(400, "Escoja el lote");
@@ -458,10 +492,16 @@ async function loteDeTrabajo(tx: any, p: { LoteId?: any; Lote?: string; Clase?: 
   if (ya != null) return ya;
   const hay = (await saldoLineas(tx, BODEGA, [lote])).filter((x: any) => x.Clase === clase);
   if (!hay.length) throw new ErrorClasificado(400, `${lote} ${clase} no está al piso de Clasificado Cola`);
-  await tx.$executeRawUnsafe(`INSERT INTO ClasificadoLote (Lote, Clase, CreadoPor) VALUES (?, ?, ?)`, lote, clase, p.operador);
-  const [{ id }]: any[] = await tx.$queryRawUnsafe(`SELECT LAST_INSERT_ID() AS id`);
-  await tx.$executeRawUnsafe(`INSERT INTO ClasificadoLoteOrigen (LoteId, LoteOrigen, UnidoPor) VALUES (?, ?, ?)`, Number(id), lote, p.operador);
-  return Number(id);
+  // Con el código del día; si ya hay un lote abierto con él, este origen se le suma (como Destajo).
+  const codigo = await codigoDelDia(tx, lote, p.fecha);
+  let id = await loteAbiertoConCodigo(tx, codigo, clase);
+  if (id == null) {
+    await tx.$executeRawUnsafe(`INSERT INTO ClasificadoLote (Lote, Clase, CreadoPor) VALUES (?, ?, ?)`, codigo, clase, p.operador);
+    const [r]: any[] = await tx.$queryRawUnsafe(`SELECT LAST_INSERT_ID() AS id`);
+    id = Number(r.id);
+  }
+  await tx.$executeRawUnsafe(`INSERT IGNORE INTO ClasificadoLoteOrigen (LoteId, LoteOrigen, UnidoPor) VALUES (?, ?, ?)`, id, lote, p.operador);
+  return id;
 }
 
 /** Cambia el número del termo o la talla que dio QC (solo mientras está abierto). */
@@ -720,8 +760,8 @@ export async function bajar(tx: any, loteId: number, p: { Kg: any; Termo?: strin
   const termo = String(p.Termo ?? "").trim().toUpperCase().slice(0, 20) || null;
   const hoja = await hojaDelDia(tx, p.fecha, p.operador);
   const id = await insertarMov(tx, { Tipo: "BAJADO", fecha: p.fecha, HojaOrigenId: hoja, BodegaDestino: BODEGA,
-    Lote: lote.Lote, Clase: lote.Clase, Talla: d.Talla, FechaLote: d.FechaLote, Kg: kg, NumeroTermo: termo,
-    Motivo: "Clasificado Cola: no se clasificó, vuelve al piso", operador: p.operador });
+    Lote: d.Origen, Clase: lote.Clase, Talla: d.Talla, FechaLote: d.FechaLote, Kg: kg, NumeroTermo: termo,
+    Motivo: `Clasificado Cola: no se clasificó, vuelve al piso (${lote.Lote})`, operador: p.operador });
   await enlazar(tx, id, loteId, null, "BAJAR", id);
   return { ok: true, Grupo: id, Kg: kg };
 }
@@ -900,7 +940,7 @@ export async function quitarDescarte(tx: any, grupo: number) {
  * Si uno de ellos ya tiene termos o kardex, los demás se le unen y conserva su código: lo que ya salió,
  * salió con él.
  */
-export async function unir(tx: any, p: { Lotes: { Lote: string; Clase: string }[]; Base?: string | null; operador: string }) {
+export async function unir(tx: any, p: { Lotes: { Lote: string; Clase: string }[]; Base?: string | null; fecha: string; operador: string }) {
   await tx.$queryRawUnsafe(`SELECT Codigo FROM BodegaVirtual WHERE Codigo = ? FOR UPDATE`, BODEGA);
   const pedidos = [...new Map((p.Lotes ?? []).map(x => [`${String(x.Lote).trim()}|${String(x.Clase).trim()}`,
     { Lote: String(x.Lote).trim(), Clase: String(x.Clase).trim() }])).values()];
@@ -941,15 +981,18 @@ export async function unir(tx: any, p: { Lotes: { Lote: string; Clase: string }[
   const fincas = [...new Set(todos.map(l => descomponerCodigoLote(l, piscinas)?.piscina.CodigoFinca).filter(Boolean))];
   if (fincas.length > 1) throw new ErrorClasificado(400, `Solo se unen lotes de la misma finca (escogió de ${fincas.join(", ")})`);
 
+  // Base = el lote de ORIGEN que da el código; el lote unido sale con el código del día de ese origen.
+  // Si uno ya se clasifica, conserva el suyo (el que ya salió, salió con él).
   const fijo = conActividad[0] ?? null;
-  const base = fijo ? fijo.Lote : String(p.Base ?? "").trim();
-  if (!base) throw new ErrorClasificado(400, "Escoja con qué código sale el lote unido");
-  if (fijo && p.Base && String(p.Base).trim() !== fijo.Lote) {
+  const pedido = String(p.Base ?? "").trim();
+  if (fijo && pedido && pedido !== fijo.Lote && !fijo.Origenes.includes(pedido)) {
     throw new ErrorClasificado(400, `${fijo.Lote} ya se está clasificando: los demás se unen a ${fijo.Lote}`);
   }
-  if (!todos.includes(base)) throw new ErrorClasificado(400, `${base} no es uno de los lotes que se unen`);
+  if (!fijo && !pedido) throw new ErrorClasificado(400, "Escoja con qué código sale el lote unido");
+  if (!fijo && !todos.includes(pedido)) throw new ErrorClasificado(400, `${pedido} no es uno de los lotes que se unen`);
+  const base = fijo ? fijo.Lote : await codigoDelDia(tx, pedido, p.fecha, piscinas);
 
-  let destino = fijo ?? lotes.find(l => l.Lote === base) ?? lotes[0] ?? null;
+  let destino = fijo ?? lotes.find(l => l.Origenes.includes(pedido)) ?? lotes[0] ?? null;
   if (!destino) {
     await tx.$executeRawUnsafe(`INSERT INTO ClasificadoLote (Lote, Clase, CreadoPor) VALUES (?, ?, ?)`, base, clase, p.operador);
     const [{ id }]: any[] = await tx.$queryRawUnsafe(`SELECT LAST_INSERT_ID() AS id`);

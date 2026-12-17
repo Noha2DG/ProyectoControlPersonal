@@ -107,7 +107,7 @@ router.delete("/bajados/:grupo", ...editar, async (req, res) => {
 
 // ── Lotes ──
 router.post("/lotes/unir", ...editar, async (req: AuthRequest, res) => {
-  try { res.json(await enTx(tx => C.unir(tx, { Lotes: req.body?.Lotes ?? [], Base: req.body?.Base, operador: operador(req) }))); } catch (e) { fallo(res, e); }
+  try { res.json(await enTx(tx => C.unir(tx, { Lotes: req.body?.Lotes ?? [], Base: req.body?.Base, fecha: hoyGT(), operador: operador(req) }))); } catch (e) { fallo(res, e); }
 });
 
 router.post("/lotes/:id/separar", ...editar, async (req, res) => {
