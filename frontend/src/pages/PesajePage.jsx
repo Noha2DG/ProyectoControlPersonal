@@ -3,6 +3,7 @@ import { fmtNum } from "../utils/numero.js";
 import { authHeader, usePuede } from "../context/AuthContext.jsx";
 import { useColWidths, Th, Colgroup } from "../components/ResizableTh.jsx";
 import { CerrarTransaccionModal } from "../components/MateriaPrimaPiso.jsx";
+import { coloresDeLotes } from "../utils/coloresLote.js";
 
 const COL_DEFAULTS = { empleado: 110, nombre: 190, termo: 90, peso: 100, hora: 90, acciones: 110 };
 const COLS = Object.keys(COL_DEFAULTS);
@@ -27,6 +28,8 @@ function SelectorTransacciones({ transacciones, seleccionada, onSelect, onCerrar
     }
     porLlave.get(llave).trans.push(t);
   }
+  // Cada lote con su color (usuario, 17 dic 2026, igual que Clasificado Cola): raya en la tarjeta y recuadro al abrirlo.
+  const colorDe = coloresDeLotes(grupos);
   const alternar = (llave) => setAbiertos(prev => {
     const s = new Set(prev);
     if (s.has(llave)) s.delete(llave); else s.add(llave);
@@ -45,12 +48,13 @@ function SelectorTransacciones({ transacciones, seleccionada, onSelect, onCerrar
           const contieneSel = g.trans.some(t => t.TransaccionId === seleccionada?.TransaccionId);
           const kg = g.trans.reduce((s, t) => s + Number(t.Procesado || 0), 0);
           return (
-            <div key={g.llave} className={`shrink-0 flex gap-2 ${abierto ? "bg-slate-100 border border-slate-300 rounded-xl p-1.5" : ""}`}>
+            <div key={g.llave} className={`shrink-0 flex gap-2 ${abierto ? `border-2 rounded-xl p-1.5 ${colorDe(g.Lote).grupo}` : ""}`}>
               {/* El lote va en oscuro para que no se confunda con sus transacciones (blancas, y azul la escogida). */}
               <button onClick={() => alternar(g.llave)} title={abierto ? "Ocultar las transacciones de este lote" : "Ver las transacciones de este lote"}
-                className={`shrink-0 text-left border rounded-lg px-3 py-2 transition min-w-[170px] flex items-start gap-3 bg-slate-800 hover:bg-slate-700 ${
+                className={`relative overflow-hidden shrink-0 text-left border rounded-lg pl-4 pr-3 py-2 transition min-w-[170px] flex items-start gap-3 bg-slate-800 hover:bg-slate-700 ${
                   contieneSel ? "border-amber-400 ring-2 ring-amber-300" : "border-slate-800"
                 }`}>
+                <span className={`absolute left-0 top-0 bottom-0 w-2 ${colorDe(g.Lote).raya}`} />
                 <span className="flex-1">
                   <span className="block font-mono font-bold text-white">{g.Lote}</span>
                   <span className="block text-xs text-slate-300">{g.Clase} · {g.trans.length} transacci{g.trans.length === 1 ? "ón" : "ones"}</span>
