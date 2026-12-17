@@ -37,6 +37,14 @@ const FAMILIAS_ESPERADAS_POR_AREA: Record<string, string[]> = {
   DS: ["E", "P", "R"], DU: ["D"], DT: ["E", "P", "R"], RD: ["E", "P", "R"], RC: ["E", "P", "R"],
 };
 
+// Clases sueltas que un área admite aunque su Familia no esté en la lista de arriba. Se abre la
+// Clase y no la Familia para no dejar pesar en pelado cualquier transacción de cabeza (C20, C26…).
+// C67 (CULTIVO CABEZA ENTERO BF, Familia C) entró el 17 dic 2026: se trabaja a destajo en Pelado
+// y Devenado a partir de C20.
+const CLASES_EXTRA_POR_AREA: Record<string, string[]> = {
+  DS: ["C67"],
+};
+
 // Las únicas áreas donde se pesa a destajo — se derivan del mapa de arriba para no tener dos listas
 // que se puedan desincronizar.
 const AREAS_DESTAJO = Object.keys(FAMILIAS_ESPERADAS_POR_AREA);
@@ -392,7 +400,8 @@ router.post("/", requireAuth, requirePerm("destajo", "crear"), async (req: Reque
       const familiasEsperadas = FAMILIAS_ESPERADAS_POR_AREA[areaActual[0].CodigoArea];
       if (familiasEsperadas) {
         const clase: any[] = await tx.$queryRaw`SELECT Familia, Descripcion FROM Clase WHERE Clase = ${bloqueo.trans.ClasePT} LIMIT 1`;
-        if (clase.length && !familiasEsperadas.includes(clase[0].Familia)) {
+        const claseExtra = (CLASES_EXTRA_POR_AREA[areaActual[0].CodigoArea] ?? []).includes(String(bloqueo.trans.ClasePT));
+        if (clase.length && !familiasEsperadas.includes(clase[0].Familia) && !claseExtra) {
           return {
             error: `Esta transacción es de ${clase[0].Descripcion} — no corresponde al área ${areaActual[0].NombreArea}`,
             status: 400,
