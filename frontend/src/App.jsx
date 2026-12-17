@@ -17,6 +17,7 @@ import CatalogosPage from "./pages/CatalogosPage.jsx";
 import DestajoPage from "./pages/DestajoPage.jsx";
 import DescongeladoPage from "./pages/DescongeladoPage.jsx";
 import TratamientoPage from "./pages/TratamientoPage.jsx";
+import ClasificadoColaPage from "./pages/ClasificadoColaPage.jsx";
 import EmpanizadoPage from "./pages/EmpanizadoPage.jsx";
 import EtiquetadoPage from "./pages/EtiquetadoPage.jsx";
 import ImpresionEtiquetasPage from "./pages/ImpresionEtiquetasPage.jsx";
@@ -71,6 +72,8 @@ const Icon = {
   destajo:   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 3v17.25m0 0c-1.472 0-2.882.265-4.185.75M12 20.25c1.472 0 2.882.265 4.185.75M18.75 4.97A48.416 48.416 0 0012 4.5c-2.291 0-4.545.16-6.75.47m13.5 0c1.01.143 2.01.317 3 .52m-3-.52l2.62 10.726c.122.499-.106 1.028-.589 1.202a5.988 5.988 0 01-2.031.352 5.988 5.988 0 01-2.031-.352c-.483-.174-.711-.703-.59-1.202L18.75 4.971zm-16.5.52c.99-.203 1.99-.377 3-.52m0 0l2.62 10.726c.122.499-.106 1.028-.589 1.202a5.989 5.989 0 01-2.031.352 5.989 5.989 0 01-2.031-.352c-.483-.174-.711-.703-.59-1.202L5.25 4.971z" />,
   // Copo de nieve: lo que se descongela.
   descongelado: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M12 3l-2 2m2-2l2 2M12 21l-2-2m2 2l2-2M4.2 7.5l.73 2.73M4.2 7.5l2.73-.73M19.8 16.5l-.73-2.73M19.8 16.5l-2.73.73M4.2 16.5l2.73.73M4.2 16.5l.73-2.73M19.8 7.5l-2.73-.73M19.8 7.5l-.73 2.73" />,
+  // Embudo: Clasificado Cola separa por talla.
+  clasificado: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 01-.659 1.591l-5.432 5.432a2.25 2.25 0 00-.659 1.591v2.927a2.25 2.25 0 01-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 00-.659-1.591L3.659 7.409A2.25 2.25 0 013 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0112 3z" />,
   // Capas apiladas: el producto empanizado (camarón, harina, empaque).
   empanizado: <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M6.429 9.75L2.25 12l4.179 2.25m0-4.5l5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0l4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0l-5.571 3-5.571-3" />,
   // Matraz: el tratamiento químico.
@@ -248,6 +251,7 @@ function Dashboard({ inicio }) {
   if (perm("transferencias", "ver")) nav.push({ key: "transf",    label: "Transferencias",      icon: "transf"   });
   if (perm("planificacion",   "ver")) nav.push({ key: "planif",    label: "Planificación",       icon: "planif"   });
   if (perm("descongelado",   "ver")) nav.push({ key: "descongelado", label: "Descongelado",     icon: "descongelado" });
+  if (perm("clasificado_cola", "ver")) nav.push({ key: "clasificado", label: "Clasificado Cola", icon: "clasificado" });
   if (perm("tratamiento",    "ver")) nav.push({ key: "tratamiento",  label: "Tratamiento",      icon: "tratamiento"  });
   // Empanizado: también con solo `empanizado.reporte` (quien revisa la producción para el pago).
   const verEmpanizado = perm("empanizado", "ver") || perm("empanizado", "reporte");
@@ -292,6 +296,7 @@ function Dashboard({ inicio }) {
     transf:    "Transferencias — Corrección",
     planif:    "Planificación por Área",
     descongelado: "Descongelado de Materia Prima",
+    clasificado: "Clasificado Cola — Talla por termo",
     tratamiento: "Tratamiento de Camarón",
     empanizado: "Empanizado — Lotes y producción",
     destajo:   "Destajo — Materia Prima y Pesaje",
@@ -452,6 +457,7 @@ function Dashboard({ inicio }) {
             {seccion === "transf"   && perm("transferencias", "ver") && <TransferenciasAdminPage />}
             {seccion === "planif"   && perm("planificacion",   "ver") && <PlanificacionPage />}
             {seccion === "descongelado" && perm("descongelado", "ver") && <DescongeladoPage />}
+            {seccion === "clasificado"  && perm("clasificado_cola", "ver") && <ClasificadoColaPage />}
             {seccion === "tratamiento"  && perm("tratamiento",  "ver") && <TratamientoPage />}
             {seccion === "empanizado"   && verEmpanizado && <EmpanizadoPage />}
             {seccion === "destajo"  && verDestajo && <DestajoPage tabInicial={inicio?.tab} />}

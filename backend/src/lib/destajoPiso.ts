@@ -146,23 +146,43 @@ const aKg = (peso: number, um: string) => r2(um === "LB" ? peso / LB_POR_KG : pe
 const claveLinea = (x: any) =>
   `${x.RemisionId == null || x.RemisionId === "" ? "" : Number(x.RemisionId)}|${x.Lote}|${x.Clase}|${Number(x.Talla)}|${x.FechaLote ?? ""}`;
 
+// Quién mandó cada entrada al piso: el área de la hoja de la que salió (Descongelado, Clasificado Cola…),
+// la bodega en un traslado de piso a piso, o lo que dice el tipo. Pelado marca lo que no viene de
+// Descongelado (usuario, 16 dic 2026: "no me aparece quién me lo envió").
+const ORIGEN_ENTRADA = `COALESCE(
+  (SELECT h.BodegaCodigo FROM HojaProceso h WHERE h.HojaId = mp.HojaOrigenId),
+  mp.BodegaOrigen,
+  CASE WHEN mp.Tipo = 'COLA' THEN 'DESCABEZADO' WHEN mp.Tipo = 'PROCESADO' THEN 'PELADO'
+       WHEN mp.RemisionId IS NOT NULL THEN 'BODEGA' ELSE 'OTRO' END)`;
+
+// Lo que Clasificado Cola manda a otra área sin clasificar (lib/clasificadoCola.ts, mandarDelPiso) lleva este
+// motivo; el piso que lo recibe lo marca "MP no se clasificó" (usuario, 17 dic 2026).
+export const MOTIVO_SIN_CLASIFICAR = "Clasificado Cola: mandado sin clasificar";
+
+// Fuera de una transacción las consultas pueden ir a la vez: el cliente de una transacción de Prisma no
+// trae $transaction, y ahí van en fila (una sola conexión).
+export const fueraDeTransaccion = (client: any) => typeof client?.$transaction === "function";
+
 // Exportada: Empanizado (lib/empanizado.ts) usa este mismo saldo con sus termos (23 nov 2026).
 export async function saldoLineas(client: any, bodega: string, lotes?: string[]) {
   const filtro = lotes?.length ? `AND Lote IN (${enLista(lotes)})` : "";
-  const args = lotes?.length ? [bodega, ...lotes, bodega, ...lotes] : [bodega, bodega];
-  const rows: any[] = await client.$queryRawUnsafe(`
+  const args = lotes?.length ? [`${MOTIVO_SIN_CLASIFICAR}%`, bodega, ...lotes, bodega, ...lotes] : [`${MOTIVO_SIN_CLASIFICAR}%`, bodega, bodega];
+  const leer = () => client.$queryRawUnsafe(`
     SELECT t.RemisionId, rm.Folio AS FolioRemision, t.Lote, t.Clase, cl.Descripcion AS DescripcionClase,
            t.Talla, ta.Descripcion AS DescripcionTalla, DATE_FORMAT(t.FechaLote, '%Y-%m-%d') AS FechaLote,
            DATE_FORMAT(MIN(CASE WHEN t.Delta > 0 THEN t.FechaProduccion END), '%Y-%m-%d') AS FechaIngreso,
            ROUND(SUM(t.Delta), 2) AS Kg, SUM(t.Masters) AS Masters, MAX(t.KgPorMaster) AS KgPorMaster,
-           MAX(t.EsBajado) AS EsBajado, MAX(t.EsRojo) AS EsRojo, MAX(t.EsCola) AS EsCola
+           MAX(t.EsBajado) AS EsBajado, MAX(t.EsRojo) AS EsRojo, MAX(t.EsCola) AS EsCola, MAX(t.NoClasificado) AS NoClasificado,
+           GROUP_CONCAT(DISTINCT t.Origen ORDER BY t.Origen) AS VieneDe
            -- Los termos de la línea y lo que queda en cada uno: termosDeLineas, abajo.
       FROM (
         SELECT RemisionId, Lote, Clase, Talla, FechaLote, FechaProduccion,  PesoKg AS Delta,  Masters, KgPorMaster,
-               Tipo = 'BAJADO' AS EsBajado, Tipo = 'BAJADO' AND Motivo LIKE 'Rojo%' AS EsRojo, Tipo = 'COLA' AS EsCola
-          FROM MovimientoPiso WHERE BodegaDestino = ? ${filtro}
+               Tipo = 'BAJADO' AS EsBajado, Tipo = 'BAJADO' AND Motivo LIKE 'Rojo%' AS EsRojo, Tipo = 'COLA' AS EsCola,
+               COALESCE(BodegaOrigen = 'CLASIFICADO_COLA' AND Motivo LIKE ?, 0) AS NoClasificado,
+               ${ORIGEN_ENTRADA} AS Origen
+          FROM MovimientoPiso mp WHERE BodegaDestino = ? ${filtro}
         UNION ALL
-        SELECT RemisionId, Lote, Clase, Talla, FechaLote, FechaProduccion, -PesoKg, -Masters, KgPorMaster, 0, 0, 0
+        SELECT RemisionId, Lote, Clase, Talla, FechaLote, FechaProduccion, -PesoKg, -Masters, KgPorMaster, 0, 0, 0, 0, NULL
           FROM MovimientoPiso WHERE BodegaOrigen = ? ${filtro}
       ) t
       JOIN Clase cl ON cl.Clase = t.Clase
@@ -170,8 +190,10 @@ export async function saldoLineas(client: any, bodega: string, lotes?: string[])
       LEFT JOIN Remisiones rm ON rm.RemisionId = t.RemisionId
      GROUP BY t.RemisionId, rm.Folio, rm.ConfirmadaEn, t.Lote, t.Clase, cl.Descripcion, t.Talla, ta.Descripcion, t.FechaLote
     HAVING Kg > 0.001
-     ORDER BY t.FechaLote IS NULL, t.FechaLote, rm.ConfirmadaEn, t.Lote, t.Clase, t.Talla`, ...args);
-  const porTermo = await termosDeLineas(client, bodega, lotes);
+     ORDER BY t.FechaLote IS NULL, t.FechaLote, rm.ConfirmadaEn, t.Lote, t.Clase, t.Talla`, ...args) as Promise<any[]>;
+  const [rows, porTermo]: [any[], Map<string, TermoLinea[]>] = fueraDeTransaccion(client)
+    ? await Promise.all([leer(), termosDeLineas(client, bodega, lotes)])
+    : [await leer(), await termosDeLineas(client, bodega, lotes)];
   return rows.map(r => {
     const l = {
       ...r,
@@ -182,6 +204,8 @@ export async function saldoLineas(client: any, bodega: string, lotes?: string[])
       EsBajado: Number(r.EsBajado) === 1,
       EsRojo: Number(r.EsRojo) === 1,
       EsCola: Number(r.EsCola) === 1,
+      NoClasificado: Number(r.NoClasificado) === 1,
+      VieneDe: r.VieneDe ? String(r.VieneDe).split(",") : [] as string[],
     };
     const det = porTermo.get(claveLinea(l)) ?? [];
     // Sin ningún termo identificado (remisión directa, o lo que llegó antes de pesar por termo) la

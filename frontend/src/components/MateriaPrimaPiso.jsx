@@ -13,6 +13,12 @@ async function leerJSON(res) {
 }
 // La bodega escogida se recuerda por navegador: el encargado de Pelado siempre abre en Pelado.
 const PREF_BODEGA = "materiaprima_piso_bodega";
+// Quién mandó la línea al piso (VieneDe del backend). Descongelado es lo normal y no se marca; lo bajado
+// de la mesa y la cola ya llevan su propia marca.
+const NOMBRE_ORIGEN = { CLASIFICADO_COLA: "Clasificado Cola", PELADO: "Pelado", DESCABEZADO: "Descabezado",
+                        TRATAMIENTO: "Tratamiento", TUNEL: "Túnel", EMPANIZADO: "Empanizado", EMPAQUE: "Empaque", BODEGA: "Bodega" };
+const origenesAMarcar = (l) => (l.VieneDe ?? []).filter(v => v !== "DESCONGELADO" && v !== "OTRO" && !(v === "DESCABEZADO" && l.EsCola))
+  .map(v => NOMBRE_ORIGEN[v] ?? v.charAt(0) + v.slice(1).toLowerCase().replace(/_/g, " "));
 function leerPref() { try { return localStorage.getItem(PREF_BODEGA) || ""; } catch { return ""; } }
 function guardarPref(v) { try { localStorage.setItem(PREF_BODEGA, v); } catch { /* sin almacenamiento */ } }
 
@@ -401,6 +407,8 @@ export function TomarDelPisoModal({ onHecho, onClose }) {
                       {/* Lo que no viene de Descongelado se marca: el rojo se tiene que revisar antes. */}
                       {l.EsBajado && <span className="block text-[11px] font-sans text-amber-700">Bajado de la mesa{l.EsRojo ? " · rojo a revisar" : ""}</span>}
                       {l.EsCola && <span className="block text-[11px] font-sans text-emerald-700">Cola de Descabezado</span>}
+                      {origenesAMarcar(l).length > 0 && <span className="block text-[11px] font-sans text-violet-700">De {origenesAMarcar(l).join(" y ")}</span>}
+                      {l.NoClasificado && <span className="block text-[11px] font-sans font-semibold text-amber-700">MP no se clasificó</span>}
                     </td>
                     <td className="px-3 py-2 text-gray-700" title={l.Clase}>{l.DescripcionClase || l.Clase}</td>
                     <td className="px-3 py-2 text-gray-700 whitespace-nowrap">{l.Talla === 900 ? <span className="text-gray-300">—</span> : l.DescripcionTalla}</td>
