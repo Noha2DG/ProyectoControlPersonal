@@ -699,6 +699,11 @@ export async function quitarToma(tx: any, grupo: number) {
  * Lo tomado que no se clasificó regresa al piso con los kilos que se anoten (y el termo en que queda),
  * con el código del lote, y se vuelve a tomar otro día. No cuenta como diferencia.
  */
+// Bajar al piso y descarte van POR LOTE, no por termo, y el lote se cuadra al final (usuario, 17 dic 2026):
+// se pueden anotar aunque todo lo tomado ya esté en termos, con el mismo margen que al pesar
+// (lo tomado sin clasificar + 2 % de lo tomado).
+const margenLote = (c: { SinClasificar: number; Entro: number }) => r2(c.SinClasificar + c.Entro * TOLERANCIA / 100);
+
 export async function bajar(tx: any, loteId: number, p: { Kg: any; Termo?: string | null; fecha: string; operador: string }) {
   await tx.$queryRawUnsafe(`SELECT Codigo FROM BodegaVirtual WHERE Codigo = ? FOR UPDATE`, BODEGA);
   const kg = r2(Number(p.Kg));
@@ -706,9 +711,10 @@ export async function bajar(tx: any, loteId: number, p: { Kg: any; Termo?: strin
   const lote = await loteBloqueado(tx, loteId);
   abierto(lote);
   const c = await cuentasLote(tx, loteId);
-  if (kg > c.SinClasificar + 0.001) {
-    throw new ErrorClasificado(400, `De ${lote.Lote} quedan ${Math.max(0, c.SinClasificar).toFixed(2)} kg sin clasificar ` +
-      `(lo demás ya está en termos o salió): no se pueden bajar ${kg.toFixed(2)} kg`);
+  if (!(c.Entro > 0)) throw new ErrorClasificado(400, `Tome primero ${lote.Lote} del piso`);
+  if (kg > margenLote(c) + 0.001) {
+    throw new ErrorClasificado(400, `De ${lote.Lote} se pueden bajar hasta ${Math.max(0, margenLote(c)).toFixed(2)} kg ` +
+      `(sin clasificar ${c.SinClasificar.toFixed(2)} + ${TOLERANCIA} % de lo tomado): no ${kg.toFixed(2)} kg`);
   }
   const d = await datosDeLote(tx, lote);
   const termo = String(p.Termo ?? "").trim().toUpperCase().slice(0, 20) || null;
@@ -863,9 +869,10 @@ export async function descartar(tx: any, p: { LoteId?: any; Lote?: string; Clase
   const lote = await loteBloqueado(tx, loteId);
   abierto(lote);
   const c = await cuentasLote(tx, loteId);
-  if (kg > c.SinClasificar + 0.001) {
-    throw new ErrorClasificado(400, `De ${lote.Lote} quedan ${Math.max(0, c.SinClasificar).toFixed(2)} kg tomados sin clasificar ` +
-      `(lo demás ya está en termos o salió): no se pueden descartar ${kg.toFixed(2)} kg`);
+  if (!(c.Entro > 0)) throw new ErrorClasificado(400, `Tome primero ${lote.Lote} del piso`);
+  if (kg > margenLote(c) + 0.001) {
+    throw new ErrorClasificado(400, `De ${lote.Lote} se pueden descartar hasta ${Math.max(0, margenLote(c)).toFixed(2)} kg ` +
+      `(sin clasificar ${c.SinClasificar.toFixed(2)} + ${TOLERANCIA} % de lo tomado): no ${kg.toFixed(2)} kg`);
   }
   const motivo = String(p.Motivo ?? "").trim();
   const d = await datosDeLote(tx, lote);

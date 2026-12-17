@@ -83,7 +83,11 @@ try {
     await C.agregarPeso(tx, t2.TermoId, { Kg: 41, operador: OP });
     const m2 = await C.mandar(tx, t2.TermoId, { Destino: "TRATAMIENTO", fecha: HOY, operador: OP });
     check(m2.Kg === 101 && m2.Ganancia === 1 && await piso("TRATAMIENTO", "ZZCLA01") === 101, "80 + 101 de 180: 1 kg de más, Tratamiento recibe 101");
-    await falla(() => C.descartar(tx, { LoteId: tA.LoteId, Kg: 1, fecha: HOY, operador: OP }), "sin clasificar", "no queda qué descartar");
+    // 17 dic 2026: descarte y bajar van por lote con el margen del 2 % aunque todo ya esté mandado (-1 + 3.6 = 2.6).
+    await falla(() => C.descartar(tx, { LoteId: tA.LoteId, Kg: 3, fecha: HOY, operador: OP }), "hasta 2.60", "todo mandado: descarta hasta el 2 % (2.60)");
+    const dA = await C.descartar(tx, { LoteId: tA.LoteId, Kg: 2, fecha: HOY, operador: OP });
+    check(dA.Kg === 2, "todo mandado y 1 kg de más: aún se anotan 2 kg de descarte");
+    await C.quitarDescarte(tx, dA.Grupo);
 
     console.log("6. Terminar dentro del rango y la hoja cuadra");
     const fin = await C.terminar(tx, tA.LoteId, { fecha: HOY, operador: OP });
@@ -114,9 +118,9 @@ try {
     const tB = await C.tomar(tx, { Lote: "ZZCLA02", Clase: "D30", fecha: HOY, operador: OP });
     const t3 = await C.abrirTermo(tx, { LoteId: tB.LoteId, NumeroTermo: "903", Talla: 321, operador: OP });
     await C.agregarPeso(tx, t3.TermoId, { Kg: 20, operador: OP });
-    await falla(() => C.descartar(tx, { LoteId: tB.LoteId, Kg: 40, fecha: HOY, operador: OP }), "sin clasificar", "no descarta más de lo que falta clasificar (30)");
+    await falla(() => C.descartar(tx, { LoteId: tB.LoteId, Kg: 40, fecha: HOY, operador: OP }), "hasta 31.00", "no descarta más de lo que falta clasificar + 2 % (31)");
     const d = await C.descartar(tx, { LoteId: tB.LoteId, Kg: 10, Motivo: "rota", fecha: HOY, operador: OP });
-    await falla(() => C.bajar(tx, tB.LoteId, { Kg: 25, fecha: HOY, operador: OP }), "sin clasificar", "no baja más de lo que falta clasificar (20)");
+    await falla(() => C.bajar(tx, tB.LoteId, { Kg: 25, fecha: HOY, operador: OP }), "hasta 21.00", "no baja más de lo que falta clasificar + 2 % (21)");
     const b = await C.bajar(tx, tB.LoteId, { Kg: 20, Termo: "b1", fecha: HOY, operador: OP });
     const lb = (await saldoLineas(tx, "CLASIFICADO_COLA", ["ZZCLA02"]))[0];
     check(lb?.Kg === 20 && lb?.Talla === 321 && lb?.FechaLote === "2026-12-02" && lb?.TermosDetalle?.[0]?.Termo === "B1",

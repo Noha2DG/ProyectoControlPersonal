@@ -264,16 +264,21 @@ function ModalUnir({ lote, lotes, onConfirmar, onCerrar }) {
   );
 }
 
-function ModalDescarte({ lote, onConfirmar, onCerrar }) {
+// Bajar al piso y descarte van por lote y se cuadra al final (usuario, 17 dic 2026): tope = sin clasificar
+// + el 2 % de lo tomado, igual que al pesar y que el servidor (margenLote).
+const topeLote = (lote, cat) => r2(lote.SinClasificar + (lote.Cuadre?.Entro ?? 0) * (cat?.Tolerancia ?? 2) / 100);
+
+function ModalDescarte({ lote, cat, onConfirmar, onCerrar }) {
   const [kg, setKg] = useState("");
   const [motivo, setMotivo] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const n = Number(String(kg).replace(",", "."));
-  const pasa = n > lote.SinClasificar + 0.001;
+  const tope = topeLote(lote, cat);
+  const pasa = n > tope + 0.001;
   const confirmar = async () => { setOcupado(true); await onConfirmar({ Kg: n, Motivo: motivo }); setOcupado(false); };
   return (
     <Marco titulo={`Descarte · ${lote.Lote}`} onClose={onCerrar}>
-      <p className="text-sm text-gray-600">Sale de lo tomado sin clasificar ({fmtNum(lote.SinClasificar)} kg) y no va a ningún lado.</p>
+      <p className="text-sm text-gray-600">Es del lote, no de un termo: se resta de lo tomado y al terminar el lote se cuadra. Sin clasificar ahora: <b>{fmtNum(lote.SinClasificar)} kg</b>.</p>
       <div className="grid grid-cols-[8rem_1fr] gap-3">
         <div>
           <Etiqueta>Kilos</Etiqueta>
@@ -284,7 +289,7 @@ function ModalDescarte({ lote, onConfirmar, onCerrar }) {
           <input value={motivo} onChange={e => setMotivo(e.target.value)} maxLength={120} className={campo} />
         </div>
       </div>
-      {pasa && <p className="text-xs text-red-600">Solo quedan {fmtNum(lote.SinClasificar)} kg sin clasificar.</p>}
+      {pasa && <p className="text-xs text-red-600">Se pueden descartar hasta {fmtNum(Math.max(0, tope))} kg (sin clasificar + {cat?.Tolerancia ?? 2} % de lo tomado).</p>}
       <Botones onCancelar={onCerrar} onAceptar={confirmar} texto="Registrar descarte" ocupado={ocupado} deshabilitado={!(n > 0) || pasa}
         color="bg-red-600 hover:bg-red-700" />
     </Marco>
@@ -396,12 +401,13 @@ function ModalNuevoTermo({ lotes, loteId, cat, onConfirmar, onCerrar }) {
 }
 
 // Lo tomado que no se clasificó vuelve al piso (como "Bajar al piso" de Pelado y Túnel): se anotan los kilos.
-function ModalBajar({ lote, onConfirmar, onCerrar }) {
+function ModalBajar({ lote, cat, onConfirmar, onCerrar }) {
   const [kg, setKg] = useState("");
   const [termo, setTermo] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const n = Number(String(kg).replace(",", "."));
-  const pasa = n > lote.SinClasificar + 0.001;
+  const tope = topeLote(lote, cat);
+  const pasa = n > tope + 0.001;
   const confirmar = async () => { setOcupado(true); await onConfirmar({ Kg: n, Termo: termo }); setOcupado(false); };
   return (
     <Marco titulo={`Bajar al piso · ${lote.Lote}`} onClose={onCerrar}>
@@ -417,7 +423,7 @@ function ModalBajar({ lote, onConfirmar, onCerrar }) {
           <input value={termo} onChange={e => setTermo(e.target.value)} maxLength={20} className={`${campo} font-mono`} />
         </div>
       </div>
-      {pasa && <p className="text-xs text-red-600">Solo quedan {fmtNum(lote.SinClasificar)} kg sin clasificar (lo demás está en termos o ya salió).</p>}
+      {pasa && <p className="text-xs text-red-600">Se pueden bajar hasta {fmtNum(Math.max(0, tope))} kg (sin clasificar + {cat?.Tolerancia ?? 2} % de lo tomado).</p>}
       <Botones onCancelar={onCerrar} onAceptar={confirmar} texto="Bajar al piso" ocupado={ocupado} deshabilitado={!(n > 0) || pasa}
         color="bg-amber-600 hover:bg-amber-700" />
     </Marco>
@@ -1035,7 +1041,7 @@ export default function ClasificadoColaPage() {
                     </>}
                   </div>
                   <div className="ml-auto flex flex-wrap gap-2 items-center justify-end">
-                    {puedeEditar && conLoteId(l) && l.SinClasificar > 0.005 && <>
+                    {puedeEditar && conLoteId(l) && (l.Cuadre?.Entro ?? 0) > 0.005 && <>
                       <button onClick={() => setModal({ tipo: "bajar", lote: l })} className="px-3 py-2 text-sm border border-amber-500 text-amber-800 rounded-lg hover:bg-amber-50">Bajar al piso</button>
                       <button onClick={() => setModal({ tipo: "descarte", lote: l })} className="px-3 py-2 text-sm border border-red-300 text-red-700 rounded-lg hover:bg-red-50">Descarte</button>
                     </>}
@@ -1124,9 +1130,9 @@ export default function ClasificadoColaPage() {
       {modal?.tipo === "mandarPiso" && cat && <ModalMandarPiso fila={modal.fila} cat={cat} onConfirmar={mandarPiso} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "mandar" && cat && <ModalMandar termo={modal.termo} cat={cat} onConfirmar={mandar} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "unir" && <ModalUnir lote={modal.lote} lotes={tab?.Lotes ?? []} onConfirmar={unir} onCerrar={() => setModal(null)} />}
-      {modal?.tipo === "descarte" && <ModalDescarte lote={modal.lote} onConfirmar={descartar} onCerrar={() => setModal(null)} />}
+      {modal?.tipo === "descarte" && <ModalDescarte lote={modal.lote} cat={cat} onConfirmar={descartar} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "nuevo" && <ModalNuevoTermo lotes={lotesConId} loteId={modal.loteId} cat={cat} onConfirmar={abrirTermo} onCerrar={() => setModal(null)} />}
-      {modal?.tipo === "bajar" && <ModalBajar lote={modal.lote} onConfirmar={bajar} onCerrar={() => setModal(null)} />}
+      {modal?.tipo === "bajar" && <ModalBajar lote={modal.lote} cat={cat} onConfirmar={bajar} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "terminar" && <ModalTerminar lote={modal.lote} tol={tol} onConfirmar={terminar} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "cuadre" && <ModalCuadre loteId={modal.loteId} tol={tol} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "reporte" && <ModalReporte fecha={fecha} onCerrar={() => setModal(null)} />}
