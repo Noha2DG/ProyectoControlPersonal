@@ -1057,11 +1057,15 @@ export default function ClasificadoColaPage() {
       {/* 3. Movimientos del día */}
       <section className="bg-white rounded-xl border border-gray-200 shadow-sm">
         <div className="px-4 py-3 border-b border-gray-100">
-          <h2 className="text-sm font-bold text-gray-700 uppercase tracking-wide"><span className="text-blue-600">3</span> · Movimientos {esHoy ? "de hoy" : `del ${fmtDia(fecha)}`}</h2>
+          <h2 className="text-sm font-bold text-gray-700 uppercase tracking-wide"><span className="text-blue-600">3</span> · Movimientos {esHoy ? "de hoy" : `del ${fmtDia(fecha)}`}
+            {movimientos.length > 0 && <span className="ml-2 normal-case font-normal text-gray-500">({movimientos.length})</span>}</h2>
         </div>
+        {/* Con muchos movimientos la tabla se volvía eterna (usuario, 17 dic 2026): scroll propio, ~12 filas a la vista,
+            encabezado fijo. El más reciente va arriba. */}
+        <div className="max-h-[26rem] overflow-y-auto rounded-b-xl">
         <table className="w-full text-sm table-fixed">
           <colgroup><col className="w-20" /><col className="w-56" /><col className="w-48" /><col /><col className="w-24" /><col className="w-24" /></colgroup>
-          <thead className="text-xs text-gray-500 bg-gray-50"><tr><th className="text-left py-2 pl-4">Hora</th><th className="text-left">Qué</th><th className="text-left">Lote</th><th className="text-left">Detalle</th><th className="text-right">Kg</th><th /></tr></thead>
+          <thead className="text-xs text-gray-500 bg-gray-50 sticky top-0 z-10 shadow-[0_1px_0_#e5e7eb]"><tr><th className="text-left py-2 pl-4">Hora</th><th className="text-left">Qué</th><th className="text-left">Lote</th><th className="text-left">Detalle</th><th className="text-right">Kg</th><th /></tr></thead>
           <tbody>
             {movimientos.map(m => (
               <tr key={m.k} className={`border-t border-gray-100 ${m.fila}`}>
@@ -1075,6 +1079,7 @@ export default function ClasificadoColaPage() {
             {tab && !movimientos.length && <tr><td colSpan={6} className="py-4 text-center text-gray-400">Sin movimientos {esHoy ? "hoy" : "ese día"}.</td></tr>}
           </tbody>
         </table>
+        </div>
       </section>
 
       {/* 4. Lotes terminados */}
