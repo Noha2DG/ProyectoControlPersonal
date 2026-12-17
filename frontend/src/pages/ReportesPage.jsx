@@ -2,8 +2,8 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { authHeader } from "../context/AuthContext.jsx";
 import { fmtNum } from "../utils/numero.js";
 
-// Panorama de planta (Gerencia): el recorrido del producto Bodega → Descongelado → Pelado →
-// Tratamiento → Empanizado y a dónde sale de cada área, con el día y el acumulado de la semana o del mes. Los
+// Panorama de planta (Gerencia): el recorrido del producto Bodega → Descongelado → Clasificado Cola →
+// Pelado → Tratamiento → Empanizado y a dónde sale de cada área, con el día y el acumulado de la semana o del mes. Los
 // datos vienen por día de GET /api/gerencia/panorama (lib/panoramaPlanta.ts) y aquí se suman según
 // el periodo, así que cambiar Día/Semana/Mes no vuelve a consultar. Tocar un área abre su resumen.
 // Empanizado sale por lo que pesan sus básculas, no por el kardex, y lo pesado va a Túnel como en las
@@ -11,28 +11,28 @@ import { fmtNum } from "../utils/numero.js";
 // pesado lleva la harina y por eso sale más de lo que entra.
 
 const COLOR = {
-  BODEGA: "#8a8a85", DESCONGELADO: "#2a78d6", PELADO: "#eb6834", TRATAMIENTO: "#1baf7a",
+  BODEGA: "#8a8a85", DESCONGELADO: "#2a78d6", CLASIFICADO_COLA: "#7c5cc4", PELADO: "#eb6834", TRATAMIENTO: "#1baf7a",
   TUNEL: "#eda100", EMPANIZADO: "#e87ba4", OTRAS: "#b5b4ad", GRIS: "#d9d8d2",
   TUNEL_EMP: "#eda100",
 };
 const NOMBRE = {
-  BODEGA: "Bodega", DESCONGELADO: "Descongelado", PELADO: "Pelado", TRATAMIENTO: "Tratamiento",
+  BODEGA: "Bodega", DESCONGELADO: "Descongelado", CLASIFICADO_COLA: "Clasificado Cola", PELADO: "Pelado", TRATAMIENTO: "Tratamiento",
   TUNEL: "Túnel", EMPANIZADO: "Empanizado", OTRAS: "Otras áreas",
   // Túnel de lo que pesa Empanizado: otro nodo porque el Túnel de Pelado/Tratamiento está en la
   // misma columna que Empanizado.
   TUNEL_EMP: "Túnel",
 };
-const AREAS = ["DESCONGELADO", "PELADO", "TRATAMIENTO", "EMPANIZADO"];
+const AREAS = ["DESCONGELADO", "CLASIFICADO_COLA", "PELADO", "TRATAMIENTO", "EMPANIZADO"];
 // Destinos finales (no son áreas del recorrido): se rotulan "· destino".
 const FINALES = ["TUNEL", "OTRAS", "TUNEL_EMP"];
 // La tarjeta resalta el número principal del área con su color.
 const PRINCIPAL = { PELADO: { bg: "#fff7ed", fg: "#b4471d" }, EMPANIZADO: { bg: "#fdf0f5", fg: "#a8396a" } };
 // Lo que no sigue adelante desde cada área (entró − salió en el periodo).
 // Segundo renglón del gris en el gráfico: qué incluye lo que no siguió.
-const NO_SIGUE_DETALLE = { PELADO: "al piso, en mesas o sin cerrar", EMPANIZADO: "al piso, sin tomar" };
-const NO_SIGUE = { DESCONGELADO: "Queda en Descongelado", PELADO: "Queda en Pelado", TRATAMIENTO: "En proceso en Tratamiento", EMPANIZADO: "Queda en Empanizado" };
+const NO_SIGUE_DETALLE = { CLASIFICADO_COLA: "al piso, en termos o sin mandar", PELADO: "al piso, en mesas o sin cerrar", EMPANIZADO: "al piso, sin tomar" };
+const NO_SIGUE = { DESCONGELADO: "Queda en Descongelado", CLASIFICADO_COLA: "Queda en Clasificado", PELADO: "Queda en Pelado", TRATAMIENTO: "En proceso en Tratamiento", EMPANIZADO: "Queda en Empanizado" };
 // Destinos que se dibujan con nombre propio; el resto se junta en "Otras áreas".
-const DESTINOS = { DESCONGELADO: ["PELADO"], PELADO: ["TUNEL", "TRATAMIENTO"], TRATAMIENTO: ["TUNEL", "EMPANIZADO"],
+const DESTINOS = { DESCONGELADO: ["PELADO", "CLASIFICADO_COLA"], CLASIFICADO_COLA: ["PELADO"], PELADO: ["TUNEL", "TRATAMIENTO"], TRATAMIENTO: ["TUNEL", "EMPANIZADO"],
                    EMPANIZADO: ["TUNEL"] };
 const PERIODOS = [["dia", "Día"], ["semana", "Semana"], ["mes", "Mes"]];
 const kg = v => fmtNum(v, 0);
@@ -53,11 +53,27 @@ const METRICAS = {
       { t: "Merma", kg: s => s.Merma, soloResumen: true },
     ],
   },
+  // Clasificado Cola (lib/clasificadoCola.ts): toma termo por termo del piso, pesa en termos por talla y
+  // manda desde su hoja; también manda termos del piso sin clasificar. La merma solo de lotes terminados.
+  CLASIFICADO_COLA: {
+    grafica: ["Clasificado", "Clasificado por día", "kg clasificados"],
+    filas: [
+      { t: "Recibido al piso", kg: (s, r) => r.entro("CLASIFICADO_COLA") },
+      { t: "Tomado del piso", kg: s => s.Tomado - s.Bajado },
+      { t: "Clasificado (pesado en termos)", kg: s => s.Clasificado },
+      { t: "Mandado clasificado", kg: s => s.Mandado, soloResumen: true },
+      { t: "Mandado sin clasificar", kg: s => s.SinClasificar, soloResumen: true },
+      { t: "Bajado al piso", kg: s => s.Bajado, soloResumen: true },
+      { t: "Descarte", kg: s => s.Descarte, soloResumen: true },
+      { t: "Merma (lotes terminados)", pct: s => (s.EntroTerminados > 0.001 ? s.DiferenciaTerminados / s.EntroTerminados * 100 : null), clave: true },
+      { t: "Lotes terminados / abiertos", txt: (s, r) => `${fmtNum(s.LotesTerminados, 0)} / ${r.lotesClaAbiertos}`, soloResumen: true },
+    ],
+  },
   PELADO: {
     grafica: ["Pelado", "Pelado por día", "kg pelados"],
     filas: [
       // Lo mismo que entra a Pelado en el gráfico de flujo: recibido − tomado = lo que queda al piso.
-      { t: "Recibido al piso (de Descongelado)", kg: (s, r) => r.entro("PELADO") },
+      { t: "Recibido al piso (de Descongelado y Clasificado)", kg: (s, r) => r.entro("PELADO") },
       { t: "MP tomada del piso", kg: s => s.Tomado },
       { t: "Pelado", kg: s => s.Pelado },
       { t: "Bajado de las mesas", kg: s => s.Bajado, soloResumen: true },
@@ -157,6 +173,7 @@ function resumirPeriodo(datos, per) {
     lbHora: lbHoraDe(datos.Ritmo, desde, hasta),
     lbHoraEmp: { EXPORTACION: lbHoraDe(ritmoEmp(datos, "EXPORTACION"), desde, hasta), LOCAL: lbHoraDe(ritmoEmp(datos, "LOCAL"), desde, hasta) },
     lotesEmpAbiertos: datos.LotesEmpanizadoAbiertos ?? 0,
+    lotesClaAbiertos: datos.LotesClasificadoAbiertos ?? 0,
   };
 }
 
@@ -166,6 +183,8 @@ function Flujo({ r, onAbrir }) {
   const L = [];
   const bd = r.flujo["BODEGA|DESCONGELADO"] ?? 0;
   if (bd) L.push(["BODEGA", "DESCONGELADO", bd]);
+  const bc = r.flujo["BODEGA|CLASIFICADO_COLA"] ?? 0;
+  if (bc) L.push(["BODEGA", "CLASIFICADO_COLA", bc]);
   const otras = {};
   for (const a of AREAS) {
     for (const [k, v] of Object.entries(r.flujo)) {
@@ -180,7 +199,7 @@ function Flujo({ r, onAbrir }) {
     if (resto > 0.5) L.push([a, `GRIS_${a}`, resto]);
   }
   // Orden de apilado: los destinos principales arriba, el gris al final.
-  const orden = ["DESCONGELADO", "PELADO", "TUNEL", "TRATAMIENTO", "EMPANIZADO", "OTRAS", "TUNEL_EMP"];
+  const orden = ["DESCONGELADO", "PELADO", "CLASIFICADO_COLA", "TUNEL", "TRATAMIENTO", "EMPANIZADO", "OTRAS", "TUNEL_EMP"];
   L.sort((x, y) => (x[0] === y[0] ? (x[1].startsWith("GRIS") ? 1 : y[1].startsWith("GRIS") ? -1 : orden.indexOf(x[1]) - orden.indexOf(y[1])) : 0));
 
   const kgIn = {}, kgOut = {};
@@ -192,11 +211,16 @@ function Flujo({ r, onAbrir }) {
   const H = id => (kgN(id) ? Math.max(kgN(id) * k, 3) : 0);
   const f = (a, b) => (L.find(x => x[0] === a && x[1] === b)?.[2] ?? 0) * k;
 
-  // Cinco columnas: Bodega · Descongelado · Pelado · Tratamiento · (Túnel, Empanizado, otras) · salidas de Empanizado.
-  const X = { BODEGA: 20, DESCONGELADO: 260, PELADO: 500, TRATAMIENTO: 740, TUNEL: 980, EMPANIZADO: 980, OTRAS: 980,
-              GRIS_DESCONGELADO: 500, GRIS_PELADO: 740, GRIS_TRATAMIENTO: 980,
-              TUNEL_EMP: 1230, GRIS_EMPANIZADO: 1230 };
+  // Siete columnas: Bodega · Descongelado · Clasificado Cola · Pelado · Tratamiento · (Túnel, Empanizado,
+  // otras) · salidas de Empanizado. Clasificado va entre Descongelado y Pelado, debajo de la banda que
+  // va directo de Descongelado a Pelado.
+  const X = { BODEGA: 20, DESCONGELADO: 230, CLASIFICADO_COLA: 440, PELADO: 650, TRATAMIENTO: 860,
+              TUNEL: 1070, EMPANIZADO: 1070, OTRAS: 1070,
+              GRIS_DESCONGELADO: 440, GRIS_CLASIFICADO_COLA: 650, GRIS_PELADO: 860, GRIS_TRATAMIENTO: 1070,
+              TUNEL_EMP: 1270, GRIS_EMPANIZADO: 1270 };
   const Y = { BODEGA: 50, DESCONGELADO: 50, PELADO: 50, TUNEL: 50 };
+  // Clasificado lleva el rótulo arriba, como Tratamiento: deja espacio entre la banda y el nodo.
+  Y.CLASIFICADO_COLA = 50 + f("DESCONGELADO", "PELADO") + 70;
   Y.TRATAMIENTO = 50 + f("PELADO", "TUNEL") + 56;
   // Empanizado lleva el rótulo arriba (a la derecha salen sus bandas): deja espacio para él.
   Y.EMPANIZADO = Y.TUNEL + H("TUNEL") + (H("TUNEL") ? 78 : 34);
@@ -206,7 +230,8 @@ function Flujo({ r, onAbrir }) {
   // Rótulos de dos o tres renglones: una banda delgada igual deja ~30 px para el suyo.
   Y.GRIS_EMPANIZADO = Y.TUNEL_EMP + (H("TUNEL_EMP") ? Math.max(H("TUNEL_EMP"), 30) + 34 : 0);
   Y.GRIS_PELADO = Y.TRATAMIENTO + H("TRATAMIENTO") + 46;
-  Y.GRIS_DESCONGELADO = Y.PELADO + H("PELADO") + 34;
+  Y.GRIS_DESCONGELADO = Y.CLASIFICADO_COLA + H("CLASIFICADO_COLA") + 34;
+  Y.GRIS_CLASIFICADO_COLA = Y.PELADO + H("PELADO") + 34;
   const alto = Math.max(420, ...Object.keys(Y).map(id => Y[id] + H(id) + 40));
 
   const so = {}, si = {};
@@ -236,14 +261,16 @@ function Flujo({ r, onAbrir }) {
         );
       })}
       {Object.keys(X).filter(id => kgN(id) > 0).map(id => {
-        const gris = id.startsWith("GRIS"), area = abre(id), arriba = id === "TRATAMIENTO" || id === "EMPANIZADO";
+        const gris = id.startsWith("GRIS"), area = abre(id), arriba = id === "TRATAMIENTO" || id === "EMPANIZADO" || id === "CLASIFICADO_COLA";
         const tx = arriba ? X[id] - 2 : X[id] + Wn + 8, ty = arriba ? Y[id] - 58 : Y[id] + 4;
         return (
           <g key={id} onClick={area ? () => onAbrir(area) : undefined} style={{ cursor: area ? "pointer" : "default" }}
             tabIndex={area ? 0 : undefined} role={area ? "button" : undefined} aria-label={area ? `Resumen de ${NOMBRE[id]}` : undefined}
             onKeyDown={area ? e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onAbrir(area); } } : undefined}>
             <rect x={X[id]} y={Y[id]} width={Wn} height={H(id)} rx="3" fill={gris ? COLOR.GRIS : COLOR[id]} />
-            <text x={tx} y={ty + (gris ? 10 : 16)} fontSize={gris ? 12 : 14} fontWeight={gris ? 500 : 700} fill={gris ? "#8b8a85" : "#0b0b0b"}>
+            {/* Contorno blanco: con Clasificado Cola las bandas cruzan por detrás de algunos rótulos. */}
+            <text x={tx} y={ty + (gris ? 10 : 16)} fontSize={gris ? 12 : 14} fontWeight={gris ? 500 : 700} fill={gris ? "#8b8a85" : "#0b0b0b"}
+              stroke="#fff" strokeWidth="4" strokeLinejoin="round" paintOrder="stroke">
               {gris ? NO_SIGUE[id.slice(5)] : NOMBRE[id]}
               {gris && NO_SIGUE_DETALLE[id.slice(5)] && <tspan x={tx} dy="15" fontSize="11" fill="#8b8a85">{NO_SIGUE_DETALLE[id.slice(5)]}</tspan>}
               <tspan x={tx} dy="17" fontSize="12" fontWeight="600" fill="#52514e">
@@ -413,7 +440,7 @@ export default function ReportesPage() {
       </div>
 
       {/* Tarjetas: los números propios del área, del día y el acumulado */}
-      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-3">
         {AREAS.map(a => {
           const M = METRICAS[a], kgs = M.filas.filter(f => f.kg && !f.soloResumen).slice(0, 3), claves = M.filas.filter(f => f.clave);
           return (
@@ -452,12 +479,12 @@ export default function ReportesPage() {
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h2 className="text-base font-bold">Día a día</h2>
         <div className="text-xs text-gray-500 mb-2">Lo que trabajó cada área por día · {per === "mes" ? "el mes" : "la semana"}</div>
-        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-6 items-start">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-6 items-start">
           {AREAS.map(a => {
             const v = serie.dias.map(dd => serie.valor(a, dd));
             return (
               <button key={a} onClick={() => setAbierta(a)} className="text-left rounded-lg -m-2 p-2 hover:bg-gray-50">
-                {/* Con cuatro áreas por fila el subtítulo no cabe completo: se recorta en vez de partirse. */}
+                {/* Con cinco áreas por fila el subtítulo no cabe completo: se recorta en vez de partirse. */}
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-sm font-semibold flex items-center gap-2 min-w-0 whitespace-nowrap"><span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: COLOR[a] }} />{NOMBRE[a]}<span className="font-normal text-gray-400 truncate">· {METRICAS[a].grafica[2]}</span></span>
                   <span className="text-xs text-gray-500 tabular-nums whitespace-nowrap shrink-0">{acum} <b>{kg(v.reduce((s, x) => s + x, 0))}</b> kg</span>
@@ -507,7 +534,8 @@ function ResumenArea({ area, R, per, datos, serie, onCerrar }) {
               <h2 className="text-2xl font-bold flex items-center gap-2.5"><span className="w-3 h-7 rounded-sm" style={{ background: COLOR[area] }} />{NOMBRE[area]}</h2>
               <div className="text-sm text-gray-500">{etiquetaDia(datos.Fecha)} · {area === "EMPANIZADO"
                 ? (datos.LotesEmpanizadoAbiertos ? `${datos.LotesEmpanizadoAbiertos} lote(s) abierto(s)` : "sin lotes abiertos")
-                : datos.HojasAbiertas[area] ? `${datos.HojasAbiertas[area]} hoja(s) abierta(s)` : "sin hojas abiertas"}</div>
+                : datos.HojasAbiertas[area] ? `${datos.HojasAbiertas[area]} hoja(s) abierta(s)` : "sin hojas abiertas"}
+                {area === "CLASIFICADO_COLA" && ` · ${datos.LotesClasificadoAbiertos ? `${datos.LotesClasificadoAbiertos} lote(s) abierto(s)` : "sin lotes abiertos"}`}</div>
             </div>
             <button onClick={onCerrar} className="text-2xl leading-none text-gray-400 hover:text-gray-800 px-2" aria-label="Cerrar">×</button>
           </div>

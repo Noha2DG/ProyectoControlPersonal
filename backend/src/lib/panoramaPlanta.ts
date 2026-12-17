@@ -1,4 +1,4 @@
-// Panorama de planta (Gerencia): el recorrido del producto Bodega → Descongelado → Pelado →
+// Panorama de planta (Gerencia): el recorrido del producto Bodega → Descongelado → Clasificado Cola → Pelado →
 // Tratamiento, y a dónde sale de cada área. Todo sale del kardex del piso (MovimientoPiso); no se
 // captura nada nuevo.
 //
@@ -20,7 +20,11 @@
 import { calcularLbHora, agruparPorArea } from "../../../frontend/src/utils/destajo.js";
 import { tiemposProduccion } from "./empanizado.ts";
 
-const AREAS = ["DESCONGELADO", "PELADO", "TRATAMIENTO", "EMPANIZADO"];
+// CLASIFICADO COLA (17 dic 2026): recibe de Descongelado (o de bodega), toma termo por termo del piso a
+// su hoja del día, pesa en termos por talla y manda desde la hoja (casi siempre a Pelado). También puede
+// mandar un termo del piso SIN clasificar: TRASLADO con BodegaOrigen = CLASIFICADO_COLA y sin hoja.
+const CLASIFICADO = "CLASIFICADO_COLA";
+const AREAS = ["DESCONGELADO", CLASIFICADO, "PELADO", "TRATAMIENTO", "EMPANIZADO"];
 const AREAS_PELADORAS = ["PELADO Y DEVENADO", "PELADO Y PINCHADO"];
 // Los DATETIME llegan de Prisma como Date con la hora de Guatemala en los dígitos (la "Z" miente, ver
 // frontend/src/utils/fecha.js); calcularLbHora espera el mismo texto ISO que recibe el navegador.
@@ -128,6 +132,8 @@ export async function panoramaPlanta(client: any, fecha: string) {
       SELECT DATE_FORMAT(m.FechaProduccion, '%Y-%m-%d') AS Fecha,
              CASE WHEN m.Tipo = 'INGRESO' AND m.RemisionId IS NOT NULL THEN 'BODEGA'
                   WHEN m.HojaOrigenId IS NOT NULL THEN h.BodegaCodigo
+                  -- Clasificado Cola: termo mandado del piso sin clasificar (no pasa por su hoja).
+                  WHEN m.Tipo = 'TRASLADO' AND m.BodegaOrigen = '${CLASIFICADO}' THEN '${CLASIFICADO}'
                   WHEN m.Tipo = 'PROCESADO' THEN (SELECT d.BodegaOrigen FROM MovimientoPiso d
                                                    WHERE d.Tipo = 'DESTAJO' AND d.LoteProceso = m.LoteProceso
                                                      AND d.ClaseProceso = m.ClaseProceso LIMIT 1)
@@ -140,7 +146,8 @@ export async function panoramaPlanta(client: any, fecha: string) {
          AND m.Tipo IN ('INGRESO', 'TRASLADO', 'PROCESADO', 'MERMA')
     ) t
     WHERE Destino IS NOT NULL
-      AND (Origen IN ('DESCONGELADO', 'PELADO', 'TRATAMIENTO') OR (Origen = 'BODEGA' AND Destino = 'DESCONGELADO'))
+      AND (Origen IN ('DESCONGELADO', '${CLASIFICADO}', 'PELADO', 'TRATAMIENTO')
+           OR (Origen = 'BODEGA' AND Destino IN ('DESCONGELADO', '${CLASIFICADO}')))
     GROUP BY Fecha, Origen, Destino
     ORDER BY Fecha`, R.inicio, fecha);
 
@@ -265,14 +272,53 @@ export async function panoramaPlanta(client: any, fecha: string) {
      WHERE le.Estado = 'Cerrado' AND le.CerradoEn >= ? AND le.CerradoEn < DATE_ADD(?, INTERVAL 1 DAY)
      GROUP BY DATE_FORMAT(le.CerradoEn, '%Y-%m-%d')
     UNION ALL
+    -- Clasificado Cola, su piso (las mismas cuentas que lib/clasificadoCola.ts): RECIBIDO = lo que llegó
+    -- de otra área (no lo que su hoja bajó al piso ni los ajustes); TOMADO = termos del piso a la hoja;
+    -- SIN CLASIFICAR = termos mandados del piso tal como llegaron; BAJADO = de la hoja al piso.
+    SELECT 'CLA_PIS', DATE_FORMAT(FechaProduccion, '%Y-%m-%d'),
+           ROUND(SUM(CASE WHEN BodegaDestino = '${CLASIFICADO}' AND Tipo NOT IN ('BAJADO', 'AJUSTE') THEN PesoKg END), 2),
+           ROUND(SUM(CASE WHEN Tipo = 'CONSUMO' AND BodegaOrigen = '${CLASIFICADO}' THEN PesoKg END), 2),
+           ROUND(SUM(CASE WHEN Tipo = 'TRASLADO' AND BodegaOrigen = '${CLASIFICADO}' THEN PesoKg END), 2),
+           ROUND(SUM(CASE WHEN Tipo = 'BAJADO' AND BodegaDestino = '${CLASIFICADO}' THEN PesoKg END), 2), NULL
+      FROM MovimientoPiso
+     WHERE FechaProduccion BETWEEN ? AND ? AND (BodegaOrigen = '${CLASIFICADO}' OR BodegaDestino = '${CLASIFICADO}')
+     GROUP BY FechaProduccion
+    UNION ALL
+    -- Clasificado Cola, lo que sale de su hoja: mandado ya clasificado, descarte y merma al terminar.
+    SELECT 'CLA_HOJ', DATE_FORMAT(h.FechaProduccion, '%Y-%m-%d'),
+           ROUND(SUM(CASE WHEN t.Tipo = 'TRASLADO' THEN t.PesoKg END), 2),
+           ROUND(SUM(CASE WHEN t.Tipo = 'DESCARTE' THEN t.PesoKg END), 2),
+           ROUND(SUM(CASE WHEN t.Tipo = 'MERMA' THEN t.PesoKg END), 2), NULL, NULL
+      FROM MovimientoPiso t
+      JOIN HojaProceso h ON h.HojaId = t.HojaOrigenId AND h.BodegaCodigo = '${CLASIFICADO}'
+     WHERE t.Tipo IN ('TRASLADO', 'DESCARTE', 'MERMA') AND h.FechaProduccion BETWEEN ? AND ?
+     GROUP BY h.FechaProduccion
+    UNION ALL
+    -- Clasificado Cola, lo pesado en los termos (por la hora del peso).
+    SELECT 'CLA_PES', DATE_FORMAT(FechaHora, '%Y-%m-%d'), ROUND(SUM(Kg), 2), NULL, NULL, NULL, NULL
+      FROM ClasificadoPeso
+     WHERE FechaHora >= ? AND FechaHora < DATE_ADD(?, INTERVAL 1 DAY)
+     GROUP BY DATE_FORMAT(FechaHora, '%Y-%m-%d')
+    UNION ALL
+    -- Clasificado Cola, lotes TERMINADOS ese día: lo que entró y la diferencia que se registró al cerrar
+    -- (merma − ganancia), como el rendimiento de Pelado: solo lo terminado.
+    SELECT 'CLA_LOT', DATE_FORMAT(TerminadoEn, '%Y-%m-%d'), ROUND(SUM(Entro), 2),
+           ROUND(SUM(COALESCE(Merma, 0) - COALESCE(Ganancia, 0)), 2), COUNT(*), NULL, NULL
+      FROM ClasificadoLote
+     WHERE Estado = 'Terminado' AND TerminadoEn >= ? AND TerminadoEn < DATE_ADD(?, INTERVAL 1 DAY)
+     GROUP BY DATE_FORMAT(TerminadoEn, '%Y-%m-%d')
+    UNION ALL
     SELECT CONCAT('HOJAS_', BodegaCodigo), NULL, COUNT(*), NULL, NULL, NULL, NULL
       FROM HojaProceso WHERE Estatus = 'Abierta' AND BodegaCodigo IN (${AR})
      GROUP BY BodegaCodigo
     UNION ALL
     -- Empanizado no lleva hojas: sus lotes abiertos hacen ese papel.
-    SELECT 'LOTES_EMPANIZADO', NULL, COUNT(*), NULL, NULL, NULL, NULL FROM LoteEmpanizado WHERE Estado = 'Abierto'`,
+    SELECT 'LOTES_EMPANIZADO', NULL, COUNT(*), NULL, NULL, NULL, NULL FROM LoteEmpanizado WHERE Estado = 'Abierto'
+    UNION ALL
+    SELECT 'LOTES_CLASIFICADO', NULL, COUNT(*), NULL, NULL, NULL, NULL FROM ClasificadoLote WHERE Estado = 'Abierto'`,
     R.inicio, fecha, R.inicio, fecha, R.inicio, fecha, R.inicio, fecha, R.inicio, fecha,
-    R.inicio, fecha, R.inicio, fecha, R.inicio, fecha, ...AREAS);
+    R.inicio, fecha, R.inicio, fecha, R.inicio, fecha,
+    R.inicio, fecha, R.inicio, fecha, R.inicio, fecha, R.inicio, fecha, ...AREAS);
 
   const [diario, lotes, piso, sumas] = await Promise.all([diarioP, lotesP, pisoP, sumasP]);
   const bloque = (g: string, ...campos: string[]) => sumas.filter(x => x.G === g).map(x => {
@@ -293,6 +339,11 @@ export async function panoramaPlanta(client: any, fecha: string) {
   const empLotes = bloque("EMP_LOT", "TrabajadoCerrados", "PesadoG", "LotesCerrados")
     .map(x => ({ ...x, PesadoCerrados: kgG(x.PesadoG) }));
   const lotesEmpAbiertos = Number(sumas.find(x => x.G === "LOTES_EMPANIZADO")?.V1 ?? 0);
+  const claPiso = bloque("CLA_PIS", "Recibido", "Tomado", "SinClasificar", "Bajado");
+  const claHojas = bloque("CLA_HOJ", "Mandado", "Descarte", "Merma");
+  const claPesado = bloque("CLA_PES", "Kg");
+  const claLotes = bloque("CLA_LOT", "EntroTerminados", "DiferenciaTerminados", "LotesTerminados");
+  const lotesClaAbiertos = Number(sumas.find(x => x.G === "LOTES_CLASIFICADO")?.V1 ?? 0);
   // Lo pesado es la salida de Empanizado en el gráfico de flujo, y va a Túnel (ver encabezado).
   const empFlujo = empPesado.map(x => ({ Fecha: x.Fecha, Origen: "EMPANIZADO", Destino: "TUNEL", Kg: x.Pesado }))
     .filter(x => x.Kg > 0);
@@ -324,6 +375,11 @@ export async function panoramaPlanta(client: any, fecha: string) {
     PorDia: {
       DESCONGELADO: unir([desRecibido, "Recibido", "Kg"], [desHojas, "Pesado", "Pesado"], [desHojas, "Declarado", "Declarado"],
                          [desHojas, "PesadoConPar", "PesadoConPar"], [desHojas, "Devuelto", "Devuelto"], [desHojas, "Merma", "Merma"]),
+      CLASIFICADO_COLA: unir([claPiso, "Recibido", "Recibido"], [claPiso, "Tomado", "Tomado"], [claPiso, "SinClasificar", "SinClasificar"],
+                             [claPiso, "Bajado", "Bajado"], [claPesado, "Clasificado", "Kg"], [claHojas, "Mandado", "Mandado"],
+                             [claHojas, "Descarte", "Descarte"], [claHojas, "Merma", "Merma"],
+                             [claLotes, "EntroTerminados", "EntroTerminados"], [claLotes, "DiferenciaTerminados", "DiferenciaTerminados"],
+                             [claLotes, "LotesTerminados", "LotesTerminados"]),
       PELADO: unir([pelPiso, "Tomado", "Tomado"], [pelPiso, "Bajado", "Bajado"], [pelPesado, "Pelado", "Kg"]),
       TRATAMIENTO: unir([traHojas, "Recibido", "Recibido"], [traHojas, "Base", "Base"], [traHojas, "Tratado", "Tratado"]),
       EMPANIZADO: unir([empPiso, "Tomado", "Tomado"], [empPiso, "Bajado", "Bajado"], [empPiso, "Descarte", "Descarte"],
@@ -333,6 +389,7 @@ export async function panoramaPlanta(client: any, fecha: string) {
     },
     HojasAbiertas: Object.fromEntries(hojas.map(h => [h.Bodega, Number(h.Abiertas)])),
     LotesEmpanizadoAbiertos: lotesEmpAbiertos,
+    LotesClasificadoAbiertos: lotesClaAbiertos,
   };
 }
 
