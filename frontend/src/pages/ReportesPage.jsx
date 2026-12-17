@@ -32,7 +32,7 @@ const PRINCIPAL = { PELADO: { bg: "#fff7ed", fg: "#b4471d" }, EMPANIZADO: { bg: 
 const NO_SIGUE_DETALLE = { CLASIFICADO_COLA: "al piso, en termos o sin mandar", PELADO: "al piso, en mesas o sin cerrar", EMPANIZADO: "al piso, sin tomar" };
 const NO_SIGUE = { DESCONGELADO: "Queda en Descongelado", CLASIFICADO_COLA: "Queda en Clasificado", PELADO: "Queda en Pelado", TRATAMIENTO: "En proceso en Tratamiento", EMPANIZADO: "Queda en Empanizado" };
 // Destinos que se dibujan con nombre propio; el resto se junta en "Otras áreas".
-const DESTINOS = { DESCONGELADO: ["PELADO", "CLASIFICADO_COLA"], CLASIFICADO_COLA: ["PELADO"], PELADO: ["TUNEL", "TRATAMIENTO"], TRATAMIENTO: ["TUNEL", "EMPANIZADO"],
+const DESTINOS = { DESCONGELADO: ["PELADO", "CLASIFICADO_COLA"], CLASIFICADO_COLA: ["PELADO", "TUNEL"], PELADO: ["TUNEL", "TRATAMIENTO"], TRATAMIENTO: ["TUNEL", "EMPANIZADO"],
                    EMPANIZADO: ["TUNEL"] };
 const PERIODOS = [["dia", "Día"], ["semana", "Semana"], ["mes", "Mes"]];
 const kg = v => fmtNum(v, 0);
@@ -234,10 +234,16 @@ function Flujo({ r, onAbrir }) {
   Y.GRIS_CLASIFICADO_COLA = Y.PELADO + H("PELADO") + 34;
   const alto = Math.max(420, ...Object.keys(Y).map(id => Y[id] + H(id) + 40));
 
-  const so = {}, si = {};
-  const bandas = L.map(([a, b, v]) => {
-    const h = v * k, y0 = Y[a] + (so[a] ?? 0), y1 = Y[b] + (si[b] ?? 0);
-    so[a] = (so[a] ?? 0) + h; si[b] = (si[b] ?? 0) + h;
+  // Al llegar, las bandas se apilan por área de origen en este orden (no en el de L): a Túnel llega
+  // arriba lo de Pelado, que va derecho, y debajo lo de Clasificado y Tratamiento.
+  const RANGO = ["BODEGA", "DESCONGELADO", "PELADO", "CLASIFICADO_COLA", "TRATAMIENTO", "EMPANIZADO"];
+  const llegada = L.map((x, i) => i).sort((i, j) => L[i][1].localeCompare(L[j][1]) || RANGO.indexOf(L[i][0]) - RANGO.indexOf(L[j][0]) || i - j);
+  const offIn = {}, si = {};
+  for (const i of llegada) { const [, b, v] = L[i]; offIn[i] = si[b] ?? 0; si[b] = (si[b] ?? 0) + v * k; }
+  const so = {};
+  const bandas = L.map(([a, b, v], i) => {
+    const h = v * k, y0 = Y[a] + (so[a] ?? 0), y1 = Y[b] + offIn[i];
+    so[a] = (so[a] ?? 0) + h;
     const x0 = X[a] + Wn, x1 = X[b], mx = (x0 + x1) / 2;
     return { a, b, v, h, y0, y1, x0, x1, mx, gris: b.startsWith("GRIS") };
   });
