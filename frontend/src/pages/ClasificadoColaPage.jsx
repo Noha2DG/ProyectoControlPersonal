@@ -17,6 +17,8 @@ import { authHeader, usePuede } from "../context/AuthContext.jsx";
 import { useAviso } from "../hooks/useAviso.js";
 import AvisoModal from "../components/AvisoModal.jsx";
 import { coloresDeLotes } from "../utils/coloresLote.js";
+import { createPortal } from "react-dom";
+import { C, IMPRIMIR_COLOR, Kg, Eslabon, TituloSeccion } from "../components/HojaLote.jsx";
 
 const API = "/api/clasificado-cola";
 const hoyGT = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Guatemala" });
@@ -461,34 +463,147 @@ function useCuadre(loteId) {
   return c;
 }
 
-function ModalCuadre({ loteId, tol, onCerrar }) {
-  const c = useCuadre(loteId);
+// Cuadre del lote con el tema de los reportes (Pelado, Descongelado, Tratamiento; usuario, 17 dic 2026):
+// encabezado marea, datos en hielo, cuadre en eslabones, títulos con barra. Se imprime o guarda en PDF.
+const TH = "py-1.5 px-2 text-[10px] font-semibold uppercase tracking-wide";
+const TD = "py-1 px-2";
+const zebra = i => (i % 2 ? { background: "#FAFCFD" } : undefined);
+const Cabeza = ({ children }) => <thead><tr className="text-left align-bottom" style={{ background: C.hielo, color: C.marea }}>{children}</tr></thead>;
+
+function ContenidoCuadre({ c, tol }) {
+  const fuera = Math.abs(c.Pct) > tol + 1e-9;
+  const que = c.Diferencia > 0.005 ? "Faltan" : c.Diferencia < -0.005 ? "Sobran" : "Cuadra";
   return (
-    <Marco titulo={c?.Lote ? `Cuadre · ${c.Lote} · ${c.DescripcionClase}` : "Cuadre"} ancho="max-w-4xl" onClose={onCerrar}>
-      {!c && <p className="text-sm text-gray-400">Cargando…</p>}
-      {c?.error && <p className="text-sm text-red-600">{c.error}</p>}
-      {c?.LoteId && <>
-        <p className="text-sm text-gray-600">
-          {c.Origenes.length > 1 && <>Unido: {c.Origenes.join(" + ")} · </>}
-          {c.Estado === "Abierto" ? "Se está clasificando" : <>Terminado {c.TerminadoEn} por {c.TerminadoPor}{c.FueraDeRango ? " · fuera de rango, confirmado" : ""}</>}
-        </p>
-        <NumerosCuadre c={c} tol={tol} />
-        <TablaTallas c={c} />
-        <div>
-          <p className="text-xs font-bold text-gray-500 uppercase mb-1">Termos</p>
-          <table className="w-full text-sm">
+    <div className="text-slate-800 text-[12px]" style={IMPRIMIR_COLOR}>
+      <div className="rounded-md overflow-hidden border mb-4" style={{ borderColor: C.marea }}>
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5" style={{ background: C.marea }}>
+          <div>
+            <h1 className="text-lg font-bold uppercase tracking-wide text-white">Clasificado Cola <span className="font-normal normal-case text-sky-200">— cuadre del lote</span></h1>
+            <p className="text-sky-200 text-xs">{c.Clase} · {c.DescripcionClase}</p>
+          </div>
+          <div className="text-right">
+            <div className="text-2xl font-mono font-bold text-white">{c.Lote}</div>
+            {c.Estado === "Abierto"
+              ? <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-white">se está clasificando</span>
+              : <div className="text-sm text-sky-100 tabular-nums">Terminado {fmtDia(c.TerminadoEn)} {hora(c.TerminadoEn)}</div>}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-x-8 gap-y-1 px-4 py-2 text-[13px]" style={{ background: C.hielo, color: C.marea }}>
+          {c.TerminadoPor && <div><span className="opacity-70">Terminó:</span> <b>{c.TerminadoPor}</b></div>}
+          {c.Origenes.length > 1 && <div><span className="opacity-70">Unido:</span> <b className="font-mono">{c.Origenes.join(" + ")}</b></div>}
+          <div><span className="opacity-70">Venía como:</span> <b>{c.TallaEtiqueta.map(t => tallaTxt(t.Talla, t.Descripcion)).join(", ") || "—"}</b></div>
+          {c.FueraDeRango && <div className="font-semibold" style={{ color: C.rojo }}>Fuera de rango, confirmado al terminar</div>}
+        </div>
+      </div>
+
+      <div className="divide-y-2 divide-slate-300">
+        <div className="break-inside-avoid pb-3">
+          <TituloSeccion>Cuadre del lote</TituloSeccion>
+          <div className="flex items-stretch gap-1">
+            <Eslabon titulo="Tomado del piso" color={C.marea} fondo={C.hielo}><Kg v={c.Tomado} /></Eslabon>
+            <Eslabon op="−" titulo="Bajado al piso" color={C.ambar}><Kg v={c.Bajado} /></Eslabon>
+            <Eslabon op="−" titulo="Mandado" color={C.laguna}><Kg v={c.Mandado} /></Eslabon>
+            <Eslabon op="−" titulo="Descarte" color={C.coral}><Kg v={c.Descarte} /></Eslabon>
+            <Eslabon op="=" titulo={`Diferencia (±${tol} %)`} color={fuera ? C.rojo : C.marea} fondo={C.hielo}>
+              <span className="tabular-nums">{que}{que !== "Cuadra" && <> {fmtNum(Math.abs(c.Diferencia))} kg</>}</span>
+              <div className="text-[10px] font-normal text-slate-500">{fmtNum(Math.abs(c.Pct), 2)} % · {fuera ? "fuera de rango" : "dentro del rango"}</div>
+            </Eslabon>
+          </div>
+        </div>
+
+        <div className="break-inside-avoid py-3 grid md:grid-cols-[3fr_2fr] gap-6">
+          <div>
+            <TituloSeccion>Salió por talla (QC)</TituloSeccion>
+            <table className="w-full">
+              <Cabeza><th className={TH}>Talla</th><th className={`${TH} text-right`}>Termos</th><th className={`${TH} text-right`}>Kg</th><th className={`${TH} text-right`}>%</th></Cabeza>
+              <tbody>
+                {c.PorTalla.map((t, i) => (
+                  <tr key={t.Talla} style={zebra(i)}>
+                    <td className={TD}>{tallaTxt(t.Talla, t.Descripcion)}</td><td className={`${TD} text-right tabular-nums`}>{t.Termos}</td>
+                    <td className={`${TD} text-right font-semibold tabular-nums`}>{fmtNum(t.Kg)}</td><td className={`${TD} text-right tabular-nums`}>{fmtNum(t.Pct, 1)} %</td>
+                  </tr>))}
+                {!c.PorTalla.length && <tr><td colSpan={4} className="py-2 text-center text-slate-400">Todavía no sale ningún termo</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <TituloSeccion>A dónde fue</TituloSeccion>
+            <table className="w-full">
+              <Cabeza><th className={TH}>Destino</th><th className={`${TH} text-right`}>Termos</th><th className={`${TH} text-right`}>Kg</th></Cabeza>
+              <tbody>
+                {c.PorDestino.map((d, i) => (
+                  <tr key={d.Destino} style={zebra(i)}>
+                    <td className={TD}>{d.Nombre}</td><td className={`${TD} text-right tabular-nums`}>{d.Termos}</td>
+                    <td className={`${TD} text-right font-semibold tabular-nums`}>{fmtNum(d.Kg)}</td>
+                  </tr>))}
+                {!c.PorDestino.length && <tr><td colSpan={3} className="py-2 text-center text-slate-400">—</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="break-inside-avoid pt-3">
+          <TituloSeccion extra={`${c.Termos.length} termo${c.Termos.length !== 1 ? "s" : ""}`}>Termos</TituloSeccion>
+          <table className="w-full">
+            <Cabeza><th className={TH}>Termo</th><th className={TH}>Talla</th><th className={`${TH} text-right`}>Kg</th><th className={`${TH} pl-4`}>Destino</th><th className={TH}>Mandado</th></Cabeza>
             <tbody>
-              {c.Termos.map(t => (
-                <tr key={t.TermoId} className="border-b border-gray-100">
-                  <td className="py-1 font-mono font-semibold">{t.NumeroTermo}</td><td>{t.Talla ? tallaTxt(t.Talla, t.DescripcionTalla) : <span className="text-amber-700">sin talla</span>}</td>
-                  <td className="text-right">{fmtNum(t.Kg)} kg</td><td className="text-gray-500 pl-3">{t.Estado === "Mandado" ? `→ ${t.NombreDestino} · ${fmtDia(t.MandadoEn)} ${hora(t.MandadoEn)}` : "abierto"}</td>
+              {c.Termos.map((t, i) => (
+                <tr key={t.TermoId} style={zebra(i)}>
+                  <td className={`${TD} font-mono font-semibold`}>{t.NumeroTermo}</td>
+                  <td className={TD}>{t.Talla ? tallaTxt(t.Talla, t.DescripcionTalla) : <span style={{ color: C.ambar }}>sin talla</span>}</td>
+                  <td className={`${TD} text-right font-semibold tabular-nums`}>{fmtNum(t.Kg)}</td>
+                  <td className={`${TD} pl-4`}>{t.Estado === "Mandado" ? t.NombreDestino : <span style={{ color: C.ambar }}>abierto</span>}</td>
+                  <td className={`${TD} tabular-nums text-slate-500`}>{t.MandadoEn ? `${fmtDia(t.MandadoEn)} ${hora(t.MandadoEn)}` : "—"}</td>
                 </tr>))}
             </tbody>
           </table>
         </div>
-      </>}
-    </Marco>
+      </div>
+      <p className="text-[11px] text-slate-400 mt-5">Impreso {new Date().toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" })}</p>
+    </div>
   );
+}
+
+// Ventana de vista previa de un reporte, igual que la de Descongelado: "Imprimir / PDF" y la copia que imprime.
+function VistaReporte({ titulo, nombrePdf, contenido, cargando, error, onCerrar }) {
+  // El navegador toma el nombre del PDF del título de la página.
+  useEffect(() => {
+    if (!nombrePdf) return;
+    const antes = document.title;
+    document.title = nombrePdf;
+    return () => { document.title = antes; };
+  }, [nombrePdf]);
+  const raiz = document.getElementById("print-root");
+  return (
+    <>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 print:hidden" onClick={(e) => { if (e.target === e.currentTarget) onCerrar(); }}>
+        <div className="bg-white rounded-2xl shadow-xl w-full max-w-5xl max-h-full min-w-0 flex flex-col">
+          <div className="px-6 py-4 border-b flex items-center justify-between shrink-0">
+            <h2 className="text-base font-semibold text-gray-800">{titulo} — vista previa</h2>
+            <div className="flex items-center gap-2">
+              <button onClick={() => window.print()} disabled={!contenido}
+                className="px-4 py-2 rounded-lg text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 transition disabled:opacity-50">Imprimir / PDF</button>
+              <button onClick={onCerrar} className="text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg p-2 text-xl leading-none transition">&times;</button>
+            </div>
+          </div>
+          <div className="px-8 py-6 overflow-auto">
+            {error ? <p className="text-sm text-red-600">{error}</p> : cargando ? <p className="text-sm text-gray-400">Armando el reporte…</p> : contenido}
+          </div>
+        </div>
+      </div>
+      {contenido && raiz && createPortal(
+        <div className="hidden print:block">
+          <style>{"@media print { @page { size: letter; margin: 1.2cm; } }"}</style>
+          {contenido}
+        </div>, raiz)}
+    </>
+  );
+}
+
+function ModalCuadre({ loteId, tol, onCerrar }) {
+  const c = useCuadre(loteId);
+  return <VistaReporte titulo={`Cuadre${c?.Lote ? ` · ${c.Lote}` : ""}`} nombrePdf={c?.Lote ? `Cuadre ${c.Lote}` : null}
+    cargando={!c} error={c?.error} contenido={c?.LoteId ? <ContenidoCuadre c={c} tol={tol} /> : null} onCerrar={onCerrar} />;
 }
 
 function ModalTerminar({ lote, tol, onConfirmar, onCerrar }) {
@@ -518,71 +633,119 @@ function ModalTerminar({ lote, tol, onConfirmar, onCerrar }) {
   );
 }
 
-function ModalReporte({ fecha, onCerrar }) {
-  const [r, setR] = useState(null);
-  useEffect(() => { fetch(`${API}/reporte?fecha=${fecha}`, { headers: authHeader() }).then(leerJSON).then(setR); }, [fecha]);
+// Reporte del día con el tema de los reportes (usuario, 17 dic 2026), igual que el Cuadre.
+function ContenidoReporteDia({ r, fecha }) {
+  const T = r.Totales;
+  const tol = r.Tolerancia ?? 2;
   return (
-    <Marco titulo={`Reporte del día · ${fmtDia(fecha)}`} ancho="max-w-5xl" onClose={onCerrar}>
-      {!r && <p className="text-sm text-gray-400">Cargando…</p>}
-      {r?.error && <p className="text-sm text-red-600">{r.error}</p>}
-      {r?.PorLote && <>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-sm">
-          {[["Tomado del piso", `${fmtNum(r.Totales.Tomado)} kg`, ""],
-            ["Clasificado y mandado", `${fmtNum(r.Totales.Kg)} kg`, plural(r.Totales.Termos, "termo", "termos")],
-            ["Bajado al piso", `${fmtNum(r.Totales.Bajado)} kg`, ""], ["Descarte", `${fmtNum(r.Totales.Descarte)} kg`, ""],
-            ["Lotes terminados", r.Terminados.length, ""]].map(([t, v, s]) => (
-            <div key={t} className="rounded-lg border border-gray-200 px-3 py-2"><p className="text-xs text-gray-500">{t}</p><p className="text-lg font-bold">{v}</p><p className="text-xs text-gray-400">{s}</p></div>
-          ))}
+    <div className="text-slate-800 text-[12px]" style={IMPRIMIR_COLOR}>
+      <div className="rounded-md overflow-hidden border mb-4" style={{ borderColor: C.marea }}>
+        <div className="flex items-center justify-between gap-4 px-4 py-2.5" style={{ background: C.marea }}>
+          <h1 className="text-lg font-bold uppercase tracking-wide text-white">Clasificado Cola <span className="font-normal normal-case text-sky-200">— reporte del día</span></h1>
+          <div className="text-right">
+            <div className="text-lg font-bold text-white tabular-nums">{fmtDia(fecha)}</div>
+            <div className="text-[11px] text-sky-100">{plural(r.PorLote.length, "lote", "lotes")} · {plural(T.Termos, "termo", "termos")}</div>
+          </div>
         </div>
-        <div>
-          <p className="text-xs font-bold text-gray-500 uppercase mb-1">Por lote y talla</p>
-          <table className="w-full text-sm">
-            <thead className="text-xs text-gray-500 border-b"><tr><th className="text-left py-1">Lote</th><th className="text-left">Talla</th><th className="text-right">Termos</th><th className="text-right">Kg</th><th className="text-right">%</th><th className="text-left pl-4">Destino</th></tr></thead>
+      </div>
+
+      <div className="divide-y-2 divide-slate-300">
+        <div className="break-inside-avoid pb-3">
+          <TituloSeccion>Resumen del día</TituloSeccion>
+          <div className="flex items-stretch gap-1">
+            <Eslabon titulo="Tomado del piso" color={C.marea} fondo={C.hielo}><Kg v={T.Tomado} /></Eslabon>
+            <Eslabon titulo="Clasificado y mandado" color={C.laguna}><Kg v={T.Kg} /><div className="text-[10px] font-normal text-slate-500">{plural(T.Termos, "termo", "termos")}</div></Eslabon>
+            <Eslabon titulo="Bajado al piso" color={C.ambar}><Kg v={T.Bajado} /></Eslabon>
+            <Eslabon titulo="Descarte" color={C.coral}><Kg v={T.Descarte} /></Eslabon>
+            <Eslabon titulo="Lotes terminados" color={C.marea} fondo={C.hielo}><span className="tabular-nums">{r.Terminados.length}</span></Eslabon>
+          </div>
+        </div>
+
+        <div className="py-3">
+          <TituloSeccion>Por lote y talla</TituloSeccion>
+          <table className="w-full">
+            <Cabeza><th className={TH}>Lote</th><th className={TH}>Talla</th><th className={`${TH} text-right`}>Termos</th><th className={`${TH} text-right`}>Kg</th><th className={`${TH} text-right`}>%</th><th className={`${TH} pl-4`}>Destino</th></Cabeza>
             <tbody>
               {r.PorLote.map(l => (
                 <Fragment key={l.LoteId}>
                   {l.Tallas.map((t, i) => (
-                    <tr key={t.Talla} className={i === 0 ? "border-t border-gray-300" : ""}>
-                      <td className="py-1">{i === 0 && <><span className="font-mono font-semibold">{l.Lote}</span> <span className="text-xs text-gray-500">{l.DescripcionClase}</span></>}</td>
-                      <td>{tallaTxt(t.Talla, t.Descripcion)}</td><td className="text-right">{t.Termos}</td>
-                      <td className="text-right">{fmtNum(t.Kg)}</td><td className="text-right">{fmtNum(t.Pct, 1)} %</td><td className="pl-4 text-gray-600">{t.Destinos}</td>
+                    <tr key={t.Talla} className="break-inside-avoid" style={i === 0 ? { borderTop: `1px solid ${C.gris}` } : zebra(i)}>
+                      <td className={TD}>{i === 0 && <><span className="font-mono font-semibold">{l.Lote}</span> <span className="text-[10px] text-slate-500">{l.DescripcionClase}</span></>}</td>
+                      <td className={TD}>{tallaTxt(t.Talla, t.Descripcion)}</td><td className={`${TD} text-right tabular-nums`}>{t.Termos}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{fmtNum(t.Kg)}</td><td className={`${TD} text-right tabular-nums`}>{fmtNum(t.Pct, 1)} %</td>
+                      <td className={`${TD} pl-4 text-slate-600`}>{t.Destinos}</td>
                     </tr>))}
-                  <tr className="font-semibold"><td /><td className="text-xs text-gray-500">Total {l.Lote}</td><td className="text-right">{l.Termos}</td><td className="text-right">{fmtNum(l.Kg)}</td><td /><td /></tr>
+                  <tr className="font-bold" style={{ color: C.marea, background: C.hielo }}>
+                    <td className={TD} /><td className={`${TD} text-[10px] uppercase`}>Total {l.Lote}</td><td className={`${TD} text-right tabular-nums`}>{l.Termos}</td>
+                    <td className={`${TD} text-right tabular-nums`}>{fmtNum(l.Kg)}</td><td className={TD} /><td className={TD} />
+                  </tr>
                 </Fragment>
               ))}
-              {!r.PorLote.length && <tr><td colSpan={6} className="py-3 text-gray-400">Ese día no se mandó ningún termo.</td></tr>}
+              {!r.PorLote.length && <tr><td colSpan={6} className="py-2 text-center text-slate-400">Ese día no se mandó ningún termo</td></tr>}
             </tbody>
           </table>
         </div>
-        <div className="grid md:grid-cols-2 gap-4">
+
+        <div className="break-inside-avoid py-3 grid md:grid-cols-2 gap-6">
           <div>
-            <p className="text-xs font-bold text-gray-500 uppercase mb-1">Por destino</p>
-            {r.PorDestino.map(d => <p key={d.Destino} className="text-sm flex justify-between border-b border-gray-100 py-1"><span>{d.Nombre} · {plural(d.Termos, "termo", "termos")}</span><b>{fmtNum(d.Kg)} kg</b></p>)}
-            {!r.PorDestino.length && <p className="text-sm text-gray-400">—</p>}
+            <TituloSeccion>Por destino</TituloSeccion>
+            <table className="w-full">
+              <Cabeza><th className={TH}>Destino</th><th className={`${TH} text-right`}>Termos</th><th className={`${TH} text-right`}>Kg</th></Cabeza>
+              <tbody>
+                {r.PorDestino.map((d, i) => (
+                  <tr key={d.Destino} style={zebra(i)}><td className={TD}>{d.Nombre}</td><td className={`${TD} text-right tabular-nums`}>{d.Termos}</td>
+                    <td className={`${TD} text-right font-semibold tabular-nums`}>{fmtNum(d.Kg)}</td></tr>))}
+                {!r.PorDestino.length && <tr><td colSpan={3} className="py-2 text-center text-slate-400">—</td></tr>}
+              </tbody>
+            </table>
           </div>
           <div>
-            <p className="text-xs font-bold text-gray-500 uppercase mb-1">Descartes</p>
-            {r.Descartes.map(d => <p key={d.Grupo} className="text-sm flex justify-between border-b border-gray-100 py-1"><span>{hora(d.FechaHora)} · {d.Lote} · {motivoCorto(d.Motivo)}</span><b>{fmtNum(d.Kg)} kg</b></p>)}
-            {!r.Descartes.length && <p className="text-sm text-gray-400">—</p>}
+            <TituloSeccion>Descartes</TituloSeccion>
+            <table className="w-full">
+              <Cabeza><th className={TH}>Hora</th><th className={TH}>Lote</th><th className={TH}>Motivo</th><th className={`${TH} text-right`}>Kg</th></Cabeza>
+              <tbody>
+                {r.Descartes.map((d, i) => (
+                  <tr key={d.Grupo} style={zebra(i)}><td className={`${TD} tabular-nums`}>{hora(d.FechaHora)}</td><td className={`${TD} font-mono`}>{d.Lote}</td>
+                    <td className={TD}>{motivoCorto(d.Motivo)}</td><td className={`${TD} text-right font-semibold tabular-nums`}>{fmtNum(d.Kg)}</td></tr>))}
+                {!r.Descartes.length && <tr><td colSpan={4} className="py-2 text-center text-slate-400">—</td></tr>}
+              </tbody>
+            </table>
           </div>
         </div>
-        {r.Terminados.length > 0 && <div>
-          <p className="text-xs font-bold text-gray-500 uppercase mb-1">Lotes terminados</p>
-          <table className="w-full text-sm">
-            <thead className="text-xs text-gray-500 border-b"><tr><th className="text-left py-1">Lote</th><th className="text-right">Entró</th><th className="text-right">Mandado</th><th className="text-right">Descarte</th><th className="text-right">Diferencia</th></tr></thead>
-            <tbody>
-              {r.Terminados.map(t => (
-                <tr key={t.LoteId} className="border-b border-gray-100">
-                  <td className="py-1"><span className="font-mono font-semibold">{t.Lote}</span> <span className="text-xs text-gray-500">{t.Hora} · {t.TerminadoPor}</span></td>
-                  <td className="text-right">{fmtNum(t.Entro)}</td><td className="text-right">{fmtNum(t.Mandado)}</td><td className="text-right">{fmtNum(t.Descarte)}</td>
-                  <td className="text-right"><Diferencia kg={t.Diferencia} pct={t.Pct} tol={r.Tolerancia} /></td>
-                </tr>))}
-            </tbody>
-          </table>
-        </div>}
-      </>}
-    </Marco>
+
+        {r.Terminados.length > 0 && (
+          <div className="break-inside-avoid pt-3">
+            <TituloSeccion>Lotes terminados</TituloSeccion>
+            <table className="w-full">
+              <Cabeza><th className={TH}>Lote</th><th className={TH}>Terminó</th><th className={`${TH} text-right`}>Entró</th><th className={`${TH} text-right`}>Mandado</th><th className={`${TH} text-right`}>Descarte</th><th className={`${TH} text-right`}>Diferencia (±{tol} %)</th></Cabeza>
+              <tbody>
+                {r.Terminados.map((t, i) => {
+                  const fuera = Math.abs(t.Pct) > tol + 1e-9;
+                  const que = t.Diferencia > 0.005 ? "Faltan" : t.Diferencia < -0.005 ? "Sobran" : "Cuadra";
+                  return (
+                    <tr key={t.LoteId} style={zebra(i)}>
+                      <td className={`${TD} font-mono font-semibold`}>{t.Lote}</td><td className={`${TD} text-slate-600`}>{t.Hora} · {t.TerminadoPor}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{fmtNum(t.Entro)}</td><td className={`${TD} text-right tabular-nums`}>{fmtNum(t.Mandado)}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{fmtNum(t.Descarte)}</td>
+                      <td className={`${TD} text-right font-semibold tabular-nums`} style={{ color: fuera ? C.rojo : C.marea }}>
+                        {que}{que !== "Cuadra" && <> {fmtNum(Math.abs(t.Diferencia))} kg</>} ({fmtNum(Math.abs(t.Pct), 2)} %){fuera ? " ⚠" : ""}</td>
+                    </tr>);
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      <p className="text-[11px] text-slate-400 mt-5">Impreso {new Date().toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short" })}</p>
+    </div>
   );
+}
+
+function ModalReporte({ fecha, onCerrar }) {
+  const [r, setR] = useState(null);
+  useEffect(() => { fetch(`${API}/reporte?fecha=${fecha}`, { headers: authHeader() }).then(leerJSON).then(setR); }, [fecha]);
+  return <VistaReporte titulo={`Reporte del día ${fmtDia(fecha)}`} nombrePdf={`Clasificado Cola ${fmtDia(fecha).replaceAll("/", "-")}`}
+    cargando={!r} error={r?.error} contenido={r?.PorLote ? <ContenidoReporteDia r={r} fecha={fecha} /> : null} onCerrar={onCerrar} />;
 }
 
 /* ── Panel del termo que se está pesando ────────────────────────────── */
@@ -943,7 +1106,9 @@ export default function ClasificadoColaPage() {
                           <span className="text-2xl font-mono font-black text-gray-900">{t.NumeroTermo}</span>
                           <span className={`font-bold ${estaLleno(t, cat) ? "text-amber-600" : "text-blue-700"}`}>{fmtNum(t.Kg)}</span>
                         </span>
-                        {t.Talla ? <span className="block text-xs font-semibold text-gray-800 truncate">{tallaTxt(t.Talla, t.DescripcionTalla)}</span>
+                        {/* Solo la descripción, grande y en verde claro (usuario, 17 dic 2026); el código queda en el title. */}
+                        {t.Talla ? <span className="mt-1 inline-block max-w-full rounded-md bg-green-100 px-2 py-0.5 text-base font-bold text-green-900 truncate"
+                            title={tallaTxt(t.Talla, t.DescripcionTalla)}>{t.DescripcionTalla}</span>
                           : <span className="block text-xs font-semibold text-amber-700">Falta la talla</span>}
                         {estaLleno(t, cat) && <span className="block text-xs font-bold text-amber-700">Termo lleno</span>}
                       </button>
