@@ -3,6 +3,7 @@ import { authHeader, usePuede, useAuth } from "../context/AuthContext.jsx";
 import AvisoModal from "../components/AvisoModal.jsx";
 import { useAviso } from "../hooks/useAviso.js";
 import { fmtFechaHora } from "../utils/fecha.js";
+import { fmtEntero } from "../utils/numero.js";
 import {
   EstacionConteo, PanelInventario, PadronRack, EnConteoLista, DiferenciasModal, CierreModal, BarraSinInventario,
 } from "../components/inventario/InventarioFisico.jsx";
@@ -35,6 +36,21 @@ const fmtKg = (n) => Number(n || 0).toLocaleString("es-GT", { maximumFractionDig
 
 async function leerJSON(res) {
   try { return await res.json(); } catch { return {}; }
+}
+
+// Días sin moverse de un polín sin posición (abierto o cerrado): gris hoy, ámbar 1+, naranja 3+, rojo 7+.
+function ChipDias({ dias, ultimo }) {
+  return (
+    <span title={ultimo ? `Último cambio: ${fmtFecha(ultimo)}` : undefined}
+      className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
+        dias == null ? "bg-gray-100 text-gray-500"
+          : dias >= 7 ? "bg-red-100 text-red-700"
+          : dias >= 3 ? "bg-orange-100 text-orange-700"
+          : dias >= 1 ? "bg-amber-100 text-amber-700"
+          : "bg-gray-100 text-gray-500"}`}>
+      {dias == null ? "sin fecha" : dias === 0 ? "hoy" : `${dias} día${dias === 1 ? "" : "s"}`}
+    </span>
+  );
 }
 
 function IconCandado({ className = "w-3.5 h-3.5" }) {
@@ -338,6 +354,13 @@ export default function BodegaFisicaPage() {
     // Con inventario abierto se avisa (sin bloquear) si el polín todavía no pasó por la estación.
     const sinContar = porContar.has(fila.PalletId) ? " ⚠ No se ha contado en el inventario: pásalo por la estación de conteo." : "";
     setMensaje({ ok: true, texto: `${fila.Codigo} — ${fila.CantidadMasters} masters · ${fila.PesoKg.toFixed(2)} kg. Elige un rack verde y una posición disponible.${sinContar}` });
+  };
+
+  // Tocar un cerrado en la franja de "sin posición" = escanear su hoja: queda listo para elegir posición.
+  const elegirPendiente = (fila) => {
+    setValorEscaneo(fila.Codigo);
+    cargarPallet(fila);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const abrirRack = (rackId) => {
@@ -731,56 +754,99 @@ export default function BodegaFisicaPage() {
             onIniciar={handleIniciarInventario} onReporte={handleReporte} onCambio={cambioInventario} mostrarAlerta={mostrarAlerta} />
         )}
 
-        {/* ── Franja de polines abiertos: existen y se pueden despachar, pero no tienen posición y no salen
-            en el mapa. Va arriba de los racks y de lado a lado (antes era un panel abajo a la derecha y
-            se perdía — usuario, 14 dic 2026). ── */}
-        {sueltos.length > 0 && !contando && (() => {
-          const totalMasters = sueltos.reduce((a, s) => a + s.Masters, 0);
-          const rezagados = sueltos.filter(s => (s.Dias ?? 0) >= 1).length;
+        {/* ── Franja de polines sin posición: existen y se pueden despachar, pero no salen en el mapa. Va
+            arriba de los racks y de lado a lado (antes era un panel abajo a la derecha y se perdía —
+            usuario, 14 dic 2026). Lista los abiertos Y los cerrados que esperan posición: al cerrar uno
+            pasa de un grupo al otro, no desaparece (usuario, 17 dic 2026). ── */}
+        {(sueltos.length > 0 || pendientes.length > 0) && !contando && (() => {
+          const mastersAbiertos = sueltos.reduce((a, s) => a + s.Masters, 0);
+          const mastersCerrados = pendientes.reduce((a, p) => a + p.CantidadMasters, 0);
+          const rezagados = [...sueltos, ...pendientes].filter(x => (x.Dias ?? 0) >= 1).length;
+          const total = sueltos.length + pendientes.length;
           const rojo = rezagados > 0;
+          const plural = (n, uno, varios) => `${fmtEntero(n)} ${n === 1 ? uno : varios}`;
           return (
-            <section aria-label="Polines abiertos sin ubicar"
+            <section aria-label="Polines sin posición"
               className={`rounded-2xl border-2 overflow-hidden ${rojo ? "bg-red-50 border-red-400" : "bg-amber-50 border-amber-300"}`}>
               <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
                 <span className={`w-9 h-9 shrink-0 rounded-full text-white font-black text-lg flex items-center justify-center ${rojo ? "bg-red-600" : "bg-amber-500"}`} aria-hidden="true">!</span>
                 <div className={`min-w-0 flex-1 text-sm ${rojo ? "text-red-900" : "text-amber-900"}`}>
                   <p>
-                    <b>{sueltos.length} polín{sueltos.length === 1 ? "" : "es"} abierto{sueltos.length === 1 ? "" : "s"} sin ubicar</b> ({totalMasters} masters)
+                    {sueltos.length > 0 && <><b>{plural(sueltos.length, "polín abierto", "polines abiertos")}</b> ({fmtEntero(mastersAbiertos)} masters)</>}
+                    {sueltos.length > 0 && pendientes.length > 0 && " · "}
+                    {pendientes.length > 0 && <><b>{plural(pendientes.length, "cerrado", "cerrados")} esperando posición</b> ({fmtEntero(mastersCerrados)} masters)</>}
                     {rezagados > 0 && <> — <b>{rezagados} lleva{rezagados === 1 ? "" : "n"} más de un día sin moverse</b></>}.
                   </p>
                   <p className="text-xs opacity-90">
-                    No salen en el mapa: ciérralos en Bodega — Pallets y ubícalos, o consolídalos en otro polín.
-                    {pendientes.length > 0 && <> Además hay <b>{pendientes.length}</b> cerrado{pendientes.length === 1 ? "" : "s"} esperando posición.</>}
+                    No salen en el mapa. Los abiertos se cierran en Bodega — Pallets (o se consolidan en otro polín);
+                    los cerrados se ubican: escanea su hoja{puedeUbicar ? " o tócalo en la lista" : ""}.
                   </p>
                 </div>
                 <button onClick={() => setVerTodosSueltos(v => !v)}
                   className={`min-h-[40px] px-4 rounded-xl text-white text-sm font-bold whitespace-nowrap ${rojo ? "bg-red-600 hover:bg-red-700" : "bg-amber-600 hover:bg-amber-700"}`}>
-                  {verTodosSueltos ? "Ocultar" : `Ver los ${sueltos.length}`}
+                  {verTodosSueltos ? "Ocultar" : `Ver los ${fmtEntero(total)}`}
                 </button>
               </div>
               {verTodosSueltos && (
-                <ul className="grid gap-2 px-4 pb-3 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
-                  {sueltos.map(s => (
-                    <li key={s.PalletId} className="bg-white rounded-xl border border-slate-200 px-3 py-2 text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm font-bold text-slate-900">{s.PalletCodigo}</span>
-                        <span className="text-slate-600">{s.Masters} m</span>
-                        <span title={s.UltimoCambio ? `Último cambio: ${fmtFecha(s.UltimoCambio)}` : undefined}
-                          className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
-                            s.Dias == null ? "bg-gray-100 text-gray-500"
-                              : s.Dias >= 7 ? "bg-red-100 text-red-700"
-                              : s.Dias >= 3 ? "bg-orange-100 text-orange-700"
-                              : s.Dias >= 1 ? "bg-amber-100 text-amber-700"
-                              : "bg-gray-100 text-gray-500"}`}>
-                          {s.Dias == null ? "sin fecha" : s.Dias === 0 ? "hoy" : `${s.Dias} día${s.Dias === 1 ? "" : "s"}`}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 truncate" title={`${s.Clientes} · ${s.Productos}`}>
-                        {s.Clientes} · {s.PesoKg.toFixed(0)} kg{s.NombreBodegaVirtual ? ` · ${s.NombreBodegaVirtual}` : ""}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <div className="px-4 pb-3 space-y-3 max-h-[480px] overflow-y-auto">
+                  {sueltos.length > 0 && (
+                    <div>
+                      <p className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 ${rojo ? "text-red-800" : "text-amber-800"}`}>
+                        Abiertos ({sueltos.length}) — cerrarlos en Bodega — Pallets
+                      </p>
+                      <ul className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
+                        {sueltos.map(s => (
+                          <li key={s.PalletId} className="bg-white rounded-xl border border-slate-200 px-3 py-2 text-xs">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-slate-900">{s.PalletCodigo}</span>
+                              <span className="text-slate-600">{s.Masters} m</span>
+                              <ChipDias dias={s.Dias} ultimo={s.UltimoCambio} />
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate" title={`${s.Clientes} · ${s.Productos}`}>
+                              {s.Clientes} · {s.PesoKg.toFixed(0)} kg{s.NombreBodegaVirtual ? ` · ${s.NombreBodegaVirtual}` : ""}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {pendientes.length > 0 && (
+                    <div>
+                      <p className={`text-[11px] font-bold uppercase tracking-wider mb-1.5 ${rojo ? "text-red-800" : "text-amber-800"}`}>
+                        Cerrados esperando posición ({pendientes.length}){puedeUbicar ? " — toca uno para ubicarlo" : ""}
+                      </p>
+                      <ul className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
+                        {[...pendientes].sort((a, b) => (b.Dias ?? -1) - (a.Dias ?? -1)).map(p => {
+                          const contenido = (
+                            <>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-sm font-bold text-slate-900">{p.Codigo}</span>
+                                <span className="text-slate-600">{p.CantidadMasters} m</span>
+                                <ChipDias dias={p.Dias} ultimo={p.UltimoCambio} />
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate" title={`${p.Clientes ?? ""} · ${p.Productos ?? ""}`}>
+                                {p.Clientes ?? "Sin cliente"} · {p.PesoKg.toFixed(0)} kg{p.NombreBodegaVirtual ? ` · ${p.NombreBodegaVirtual}` : ""}
+                              </div>
+                            </>
+                          );
+                          const activo = palletActivo?.PalletId === p.PalletId;
+                          return (
+                            <li key={p.PalletId}>
+                              {puedeUbicar ? (
+                                <button type="button" onClick={() => elegirPendiente(p)} aria-pressed={activo}
+                                  className={`w-full text-left rounded-xl border px-3 py-2 text-xs ${activo ? "bg-blue-50 border-blue-500 ring-2 ring-blue-300" : "bg-white border-slate-200 hover:border-blue-400 hover:bg-blue-50/40"}`}>
+                                  {contenido}
+                                </button>
+                              ) : (
+                                <div className="bg-white rounded-xl border border-slate-200 px-3 py-2 text-xs">{contenido}</div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+                </div>
               )}
             </section>
           );

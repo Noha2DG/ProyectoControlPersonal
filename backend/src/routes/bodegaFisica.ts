@@ -205,8 +205,16 @@ router.get("/buscador", requireAuth, requirePerm("bodega", "ver"), async (_req: 
 // usa pallets.ts, aquí colapsado por pallet). Orden: el cerrado hace más tiempo primero.
 router.get("/pendientes", requireAuth, requirePerm("bodega", "ver"), async (_req: Request, res: Response) => {
   try {
+    // Dias = desde su último cambio (cerrado o último movimiento, p. ej. bajado de un rack), contra
+    // NOW() en SQL por la "Z" mentirosa de los DATETIME. Lo usa el aviso rojo de Ubicaciones, que
+    // lista estos cerrados junto a los abiertos (usuario, 17 dic 2026: al cerrar uno "desaparecía").
     const rows: any[] = await prisma.$queryRaw`
+      SELECT t.*, TIMESTAMPDIFF(DAY, t.UltimoCambio, NOW()) AS Dias
+      FROM (
       SELECT p.PalletId, p.Codigo, p.CantidadMaster, p.CerradoPor, p.CerradoEn,
+             GREATEST(COALESCE(p.CerradoEn, p.CreadoEn),
+               COALESCE((SELECT MAX(mb.Fecha) FROM MovimientosBodega mb WHERE mb.PalletId = p.PalletId), p.CreadoEn)
+             ) AS UltimoCambio,
              org.Descripcion AS DescripcionOrigen, bv.Nombre AS NombreBodegaVirtual,
              COUNT(m.MasterId) AS CantidadMasters,
              COALESCE(SUM(pr.PesoKG * pr.CajasXMaster), 0) AS PesoKg,
@@ -228,8 +236,9 @@ router.get("/pendientes", requireAuth, requirePerm("bodega", "ver"), async (_req
       LEFT JOIN Pedidos ped ON dp.CodigoPedido = ped.CodigoPedido
       LEFT JOIN Clientes cli ON ped.CodigoCliente = cli.Codigo
       WHERE p.Estatus = 'Cerrado' AND p.PosicionId IS NULL
-      GROUP BY p.PalletId, p.Codigo, p.CantidadMaster, p.CerradoPor, p.CerradoEn, org.Descripcion, bv.Nombre
-      ORDER BY p.CerradoEn ASC
+      GROUP BY p.PalletId, p.Codigo, p.CantidadMaster, p.CerradoPor, p.CerradoEn, p.CreadoEn, org.Descripcion, bv.Nombre
+      ) t
+      ORDER BY t.CerradoEn ASC
     `;
     res.json(rows.map(r => {
       const cantidadMaster = r.CantidadMaster == null ? null : Number(r.CantidadMaster);
@@ -242,6 +251,7 @@ router.get("/pendientes", requireAuth, requirePerm("bodega", "ver"), async (_req
         Lotes: r.Lotes, Clientes: r.Clientes, Productos: r.Productos,
         DescripcionOrigen: r.DescripcionOrigen, NombreBodegaVirtual: r.NombreBodegaVirtual,
         CerradoPor: r.CerradoPor, CerradoEn: r.CerradoEn,
+        UltimoCambio: r.UltimoCambio, Dias: r.Dias == null ? null : Number(r.Dias),
       };
     }));
   } catch (err: any) {
