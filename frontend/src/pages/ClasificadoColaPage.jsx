@@ -473,6 +473,30 @@ const TD = "py-1 px-2";
 const zebra = i => (i % 2 ? { background: "#FAFCFD" } : undefined);
 const Cabeza = ({ children }) => <thead><tr className="text-left align-bottom" style={{ background: C.hielo, color: C.marea }}>{children}</tr></thead>;
 
+// Encabezado del cuadre como la hoja de papel de Clasificado Cola (usuario, 17 dic 2026): Total recibido,
+// Total clasificado, Descarte (rojo) y Diferencia %. Recibido = tomado − bajado al piso; Diferencia = (clasificado +
+// descarte) ÷ recibido: 100 % = salió lo mismo que entró, la misma cuenta del ±2 % de "Terminar lote" (usuario, 17 dic).
+function CuadreHoja({ recibido, clasificado, descarte, tol }) {
+  const salio = clasificado + descarte;
+  const pct = recibido > 0 ? (salio / recibido) * 100 : null;
+  const fuera = pct != null && Math.abs(pct - 100) > tol + 1e-9;
+  const dif = salio - recibido;
+  return (
+    <div className="flex items-stretch gap-1">
+      <Eslabon titulo="Total recibido" color={C.marea} fondo={C.hielo}><Kg v={recibido} />
+        <div className="text-[10px] font-normal text-slate-500">tomado − bajado al piso</div></Eslabon>
+      <Eslabon titulo="Total clasificado" color={C.laguna}><Kg v={clasificado} />
+        <div className="text-[10px] font-normal text-slate-500">pesado en termos y mandado</div></Eslabon>
+      <Eslabon titulo="Descarte (rojo)" color={C.rojo}><Kg v={descarte} /></Eslabon>
+      <Eslabon titulo={`Diferencia (±${tol} %)`} color={fuera ? C.rojo : C.marea} fondo={C.hielo}>
+        <span className="tabular-nums">{pct == null ? "—" : `${fmtNum(pct, 2)} %`}{fuera ? " ⚠" : ""}</span>
+        <div className="text-[10px] font-normal text-slate-500">
+          {Math.abs(dif) < 0.005 ? "cuadra" : `${dif > 0 ? "sobran" : "faltan"} ${fmtNum(Math.abs(dif))} kg`}</div>
+      </Eslabon>
+    </div>
+  );
+}
+
 function ContenidoCuadre({ c, tol }) {
   const fuera = Math.abs(c.Pct) > tol + 1e-9;
   const que = c.Diferencia > 0.005 ? "Faltan" : c.Diferencia < -0.005 ? "Sobran" : "Cuadra";
@@ -502,16 +526,7 @@ function ContenidoCuadre({ c, tol }) {
       <div className="divide-y-2 divide-slate-300">
         <div className="break-inside-avoid pb-3">
           <TituloSeccion>Cuadre del lote</TituloSeccion>
-          <div className="flex items-stretch gap-1">
-            <Eslabon titulo="Tomado del piso" color={C.marea} fondo={C.hielo}><Kg v={c.Tomado} /></Eslabon>
-            <Eslabon op="−" titulo="Bajado al piso" color={C.ambar}><Kg v={c.Bajado} /></Eslabon>
-            <Eslabon op="−" titulo="Mandado" color={C.laguna}><Kg v={c.Mandado} /></Eslabon>
-            <Eslabon op="−" titulo="Descarte" color={C.coral}><Kg v={c.Descarte} /></Eslabon>
-            <Eslabon op="=" titulo={`Diferencia (±${tol} %)`} color={fuera ? C.rojo : C.marea} fondo={C.hielo}>
-              <span className="tabular-nums">{que}{que !== "Cuadra" && <> {fmtNum(Math.abs(c.Diferencia))} kg</>}</span>
-              <div className="text-[10px] font-normal text-slate-500">{fmtNum(Math.abs(c.Pct), 2)} % · {fuera ? "fuera de rango" : "dentro del rango"}</div>
-            </Eslabon>
-          </div>
+          <CuadreHoja recibido={c.Entro} clasificado={c.Mandado} descarte={c.Descarte} tol={tol} />
         </div>
 
         <div className="break-inside-avoid py-3 grid md:grid-cols-[3fr_2fr] gap-6">
@@ -654,14 +669,8 @@ function ContenidoReporteDia({ r, fecha }) {
 
       <div className="divide-y-2 divide-slate-300">
         <div className="break-inside-avoid pb-3">
-          <TituloSeccion>Resumen del día</TituloSeccion>
-          <div className="flex items-stretch gap-1">
-            <Eslabon titulo="Tomado del piso" color={C.marea} fondo={C.hielo}><Kg v={T.Tomado} /></Eslabon>
-            <Eslabon titulo="Clasificado y mandado" color={C.laguna}><Kg v={T.Kg} /><div className="text-[10px] font-normal text-slate-500">{plural(T.Termos, "termo", "termos")}</div></Eslabon>
-            <Eslabon titulo="Bajado al piso" color={C.ambar}><Kg v={T.Bajado} /></Eslabon>
-            <Eslabon titulo="Descarte" color={C.coral}><Kg v={T.Descarte} /></Eslabon>
-            <Eslabon titulo="Lotes terminados" color={C.marea} fondo={C.hielo}><span className="tabular-nums">{r.Terminados.length}</span></Eslabon>
-          </div>
+          <TituloSeccion extra={`${plural(T.Termos, "termo", "termos")} · ${plural(r.Terminados.length, "lote terminado", "lotes terminados")}`}>Cuadre del día</TituloSeccion>
+          <CuadreHoja recibido={r2(T.Tomado - T.Bajado)} clasificado={T.Kg} descarte={T.Descarte} tol={tol} />
         </div>
 
         <div className="py-3">
