@@ -4,6 +4,7 @@ import { exportarProduccionEmpanizado } from "../utils/exportExcel.js";
 import { calcularLbHora, totalLbHora, LB_POR_KG } from "../utils/destajo.js";
 import RankingEmpanizadoModal from "../components/RankingEmpanizadoModal.jsx";
 import AnalisisDiaEmpanizadoModal from "../components/AnalisisDiaEmpanizadoModal.jsx";
+import HistoricoEmpanizadoModal from "../components/HistoricoEmpanizadoModal.jsx";
 import { productoDe, ordenarProductos } from "../utils/empanizado.js";
 
 // Empanizado (#/empanizado, 20 nov 2026). Para el encargado o chequeador de Empanizado:
@@ -609,6 +610,8 @@ function Produccion() {
   const [verRanking, setVerRanking] = useState(false);
   // Análisis del día (2 dic 2026): libras = personas × horas × ritmo contra el día anterior trabajado.
   const [verAnalisis, setVerAnalisis] = useState(false);
+  // Análisis histórico (17 dic 2026): 2 semanas por fecha, banda, producto, destino y persona.
+  const [verHistorico, setVerHistorico] = useState(false);
   // "Ver por producto": despliega el ritmo (Lb/hora) de cada producto en tarjetas, gráfica y tabla.
   const [porProducto, setPorProducto] = useState(false);
   // Exportación y venta local por separado (usuario, 27 nov 2026): son trabajos y pagos distintos. Todo
@@ -727,8 +730,10 @@ function Produccion() {
         <span className="text-gray-600">al</span>
         <input type="date" value={hasta} onChange={e => setHasta(e.target.value)} className="border border-gray-300 rounded-lg px-2 py-1.5" />
         <button onClick={cargar} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200">Actualizar</button>
+        <button onClick={() => setVerHistorico(true)} title="Tendencias de las últimas semanas: ritmo, libras, bandas, productos, destinos y cada persona"
+          className="ml-auto px-4 py-1.5 rounded-lg bg-stone-800 text-white font-semibold hover:bg-stone-900">Análisis histórico</button>
         <button disabled={!filas.length} onClick={() => exportarProduccionEmpanizado(porPersona, filas, desde, hasta, titulo, productos)}
-          className="ml-auto px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-40">Excel</button>
+          className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-40">Excel</button>
       </div>
       <Aviso>{error}</Aviso>
       {/* El ritmo del día (Lb/hora ponderada) es el hilo de todo el reporte: tarjeta principal, línea
@@ -829,6 +834,9 @@ function Produccion() {
       </div>
       {verAnalisis && desde === hasta && datos && (
         <AnalisisDiaEmpanizadoModal fecha={desde} datos={datos} destino={destino} marca={titulo} pedir={pedir} productoDe={productoDe} onCerrar={() => setVerAnalisis(false)} />
+      )}
+      {verHistorico && (
+        <HistoricoEmpanizadoModal pedir={pedir} destinos={DESTINOS_REPORTE} colorProducto={colorProducto} onCerrar={() => setVerHistorico(false)} />
       )}
       {verRanking && (
         <RankingEmpanizadoModal lista={ranking} desde={desde} hasta={hasta} marca={titulo} onCerrar={() => setVerRanking(false)}

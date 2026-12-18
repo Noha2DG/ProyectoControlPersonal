@@ -2,7 +2,7 @@ import { Router, Response } from "express";
 import prisma from "../lib/prisma.ts";
 import { requireAuth, requirePerm, requireAnyPerm, AuthRequest } from "../middleware/auth.ts";
 import { hoyGT } from "../lib/dateGT.ts";
-import { historial } from "../lib/resumenEmpanizado.ts";
+import { historial, historico } from "../lib/resumenEmpanizado.ts";
 import {
   ErrorEmpanizado, saldoPiso, tomarDelPiso, listarLotes, detalleLote, bajarAlPiso, registrarDescarte,
   deshacerMovimiento, cerrarLote, reabrirLote, reporteProduccion, carritosPeso, ritmoHistorico, tiemposProduccion, ritmoAnterior,
@@ -117,6 +117,15 @@ router.get("/historial", requirePerm("empanizado", "reporte"), async (req: AuthR
     const fecha = req.query.fecha ? validarFecha(req.query.fecha) : hoyGT();
     const destino = req.query.destino === "LOCAL" ? "LOCAL" : "EXPORTACION";
     res.json({ fecha, destino, dias: await historial(prisma, fecha, destino) });
+  } catch (err) { responder(res, err); }
+});
+
+// GET /api/empanizado/historico?desde&hasta — Análisis histórico (máx. 62 días, solo días cerrados): el
+// resumen diario por persona, producto y destino, para sumarlo en la pantalla (lib/resumenEmpanizado.ts).
+router.get("/historico", requirePerm("empanizado", "reporte"), async (req: AuthRequest, res: Response) => {
+  try {
+    const { desde, hasta } = rango(req, 62);
+    res.json(await historico(prisma, desde, hasta));
   } catch (err) { responder(res, err); }
 });
 

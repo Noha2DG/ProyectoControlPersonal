@@ -183,3 +183,75 @@ export async function historial(client: any, fecha: string, destino: string, dia
     Bandejas: Number(x.b), BajoMeta: Number(x.bajo),
   }));
 }
+
+/**
+ * Análisis histórico (usuario, 17 dic 2026: "2 semanas, por fecha, banda, persona, producto y destino").
+ * Solo días CERRADOS (hasta ayer): el día en curso está en Producción por persona. Devuelve los renglones
+ * del resumen tal cual, compactos, y la pantalla los suma según los filtros (banda, producto, destino,
+ * persona): unos 130 renglones por día, ~2 mil en dos semanas.
+ *   filas: [fecha, destino, persona, producto, bandejas, gramos, lb válidas, horas, mesa, posición, primera, última]
+ * La mesa y la posición solo vienen en el renglón '*' (el total de la persona en ese día y destino).
+ */
+// CACHÉ (usuario, 18 dic 2026: "la consulta está pesada"). Medido: la base trabaja ~0.2 s, pero traer
+// ~1,650 renglones por la red tarda 1.5–2.5 s, y revisar las firmas (bandejas + marcajes) ~1 s más.
+// Un día cerrado casi nunca cambia, así que sus renglones se guardan en memoria con su firma: en cada
+// consulta solo se lee ResumenEmpanizadoControl (una fila por día) y se traen únicamente los días nuevos o
+// cuya firma cambió (alguien corrigió una bandeja o un marcaje). La revisión de firmas contra Pesada y
+// Transferencias (actualizarResumen) se hace a lo sumo cada 10 min por rango. Memoria: ~150 KB por 2 semanas.
+const cacheDias = new Map<string, { firma: string; filas: any[] }>();
+const cacheNombres = new Map<string, string>();
+const revisado = new Map<string, number>();
+const REVISAR_CADA_MS = 10 * 60 * 1000;
+let mesasCache: { en: number; mesas: any[] } | null = null;
+
+export async function historico(client: any, desde: string, hasta: string) {
+  const tope = diaAnterior(hoyGT());
+  if (hasta > tope) hasta = tope;
+  if (desde < HISTORICO_DESDE) desde = HISTORICO_DESDE;
+  const clave = `${desde}|${hasta}`;
+  let pendientes = 0;
+  if (!revisado.has(clave) || Date.now() - revisado.get(clave)! > REVISAR_CADA_MS) {
+    // Casi siempre ya está todo (el Análisis del día pone al día el de ayer); a lo sumo 5 días por llamada.
+    pendientes = (await actualizarResumen(client, desde, hasta, { max: 5 })).pendientes;
+    if (!pendientes) revisado.set(clave, Date.now());
+  }
+  const control: any[] = await client.$queryRawUnsafe(
+    `SELECT DATE_FORMAT(Fecha, '%Y-%m-%d') AS f, Firma FROM ResumenEmpanizadoControl WHERE Fecha BETWEEN ? AND ? ORDER BY Fecha`, desde, hasta);
+  const faltan = control.filter(c => cacheDias.get(c.f)?.firma !== c.Firma);
+  if (faltan.length) {
+    const rows: any[] = await client.$queryRawUnsafe(`
+      SELECT DATE_FORMAT(Fecha, '%Y-%m-%d') AS f, Destino AS d, PersonaCodigo AS c, Producto AS p, Bandejas AS b,
+             PesoG AS g, LbValida AS lb, Horas AS h, MesaCodigo AS m, Posicion AS pos,
+             TIME_FORMAT(Primera, '%H:%i') AS i, TIME_FORMAT(Ultima, '%H:%i') AS u
+        FROM ResumenEmpanizadoDia
+       WHERE Fecha IN (${faltan.map(() => "?").join(",")})
+       ORDER BY Fecha, PersonaCodigo`, ...faltan.map(c => c.f));
+    const porDia = new Map<string, any[]>(faltan.map(c => [c.f, []]));
+    for (const x of rows) porDia.get(x.f)?.push([x.f, x.d, x.c, x.p, Number(x.b), Number(x.g), Number(x.lb), Number(x.h),
+                                                  x.m ?? null, x.pos == null ? null : Number(x.pos), x.i ?? null, x.u ?? null]);
+    for (const c of faltan) cacheDias.set(c.f, { firma: c.Firma, filas: porDia.get(c.f)! });
+    // Lo muy viejo sale de la memoria.
+    const limite = new Date(Date.parse(tope) - 120 * 86400000).toISOString().slice(0, 10);
+    for (const f of cacheDias.keys()) if (f < limite) cacheDias.delete(f);
+  }
+  const filas = control.flatMap(c => cacheDias.get(c.f)?.filas ?? []);
+
+  if (!mesasCache || Date.now() - mesasCache.en > REVISAR_CADA_MS) {
+    const m: any[] = await client.$queryRawUnsafe(`SELECT Codigo, Nombre, Tipo, Orden FROM MesasEmpanizado ORDER BY Orden, Nombre`);
+    mesasCache = { en: Date.now(), mesas: m.map(x => ({ Codigo: x.Codigo, Nombre: x.Nombre, Tipo: x.Tipo, Orden: Number(x.Orden) })) };
+  }
+  const codigos = [...new Set(filas.map(x => String(x[2])))];
+  const sinNombre = codigos.filter(c => !cacheNombres.has(c));
+  if (sinNombre.length) {
+    const n: any[] = await client.$queryRawUnsafe(`
+      SELECT Codigo, CONCAT_WS(' ', PrimerNombre, SegundoNombre, PrimerApellido, SegundoApellido) AS Nombre
+        FROM Empleados WHERE Codigo IN (${sinNombre.map(() => "?").join(",")})`, ...sinNombre);
+    for (const x of n) cacheNombres.set(String(x.Codigo), x.Nombre);
+    for (const c of sinNombre) if (!cacheNombres.has(c)) cacheNombres.set(c, c);
+  }
+  return {
+    desde, hasta, pendientes, filas,
+    personas: Object.fromEntries(codigos.map(c => [c, cacheNombres.get(c)])),
+    mesas: mesasCache.mesas,
+  };
+}
