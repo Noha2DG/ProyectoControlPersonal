@@ -97,7 +97,13 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
   // importado pendiente de liberar (solo la ve quien tiene el permiso "Liberar materia prima").
   const esMuestra = serie?.Destino === "Muestra";
   const pideEmbarque = serie?.PideEmbarque === true;
-  const pidePedido = serie?.PidePedido === true;
+  // Un borrador creado antes de que la serie pidiera pedido (Venta Local, 18 dic 2026) se sigue
+  // editando con el cliente a mano; el backend acepta lo mismo mientras no le pongan pedido.
+  const pidePedido = serie?.PidePedido === true && !(editando && !remision.CodigoPedido);
+  // Mostrador (2026001): a nombre de OROPSA, sin subcliente y siempre mixta: se lleva producto de
+  // cualquier pedido. La regla vive en el backend (PEDIDOS_MOSTRADOR); aquí solo se muestra.
+  const mostrador = serie?.PedidosMostrador ?? [];
+  const esMostrador = pidePedido && mostrador.includes(codigoPedido);
   // Una venta local solo ofrece clientes locales y una exportación solo los de exportación. Maquila
   // no filtra (TipoCliente null) porque el maquilador puede ser cualquiera de los dos.
   const clientesDelTipo = serie?.TipoCliente ? clientes.filter(c => c.Tipo === serie.TipoCliente) : clientes;
@@ -146,7 +152,7 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
         BodegaDestino: aCliente || esMuestra ? null : bodegaDestino,
         RecibidoPor: aCliente || esMuestra ? null : recibidoPor,
         CodigoPedido: pidePedido ? codigoPedido : null,
-        EsMixta: pidePedido ? esMixta : false,
+        EsMixta: pidePedido ? esMixta || esMostrador : false,
         Contenedor: contenedor, Sello: sello, Observaciones: observaciones,
       });
     } catch (err) { setError(err.message); setGuardando(false); }
@@ -180,17 +186,19 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
           {tipo && (pidePedido ? (
             <>
               <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Pedido a exportar *</label>
+                <label className="block text-xs font-medium text-gray-500 mb-1">{pideEmbarque ? "Pedido a exportar *" : "Pedido *"}</label>
                 <select required value={codigoPedido} onChange={e => setCodigoPedido(e.target.value)}
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
                   <option value="">Selecciona...</option>
-                  {pedidos.map(p => (
-                    <option key={p.CodigoPedido} value={p.CodigoPedido}>{p.CodigoPedido} — {p.Descripcion}</option>
+                  {[...pedidos].sort((a, b) => mostrador.includes(b.CodigoPedido) - mostrador.includes(a.CodigoPedido)).map(p => (
+                    <option key={p.CodigoPedido} value={p.CodigoPedido}>
+                      {p.CodigoPedido} — {mostrador.includes(p.CodigoPedido) ? "Venta Local" : p.Descripcion}
+                    </option>
                   ))}
                 </select>
                 {serie?.TipoCliente && (
                   <p className="text-xs text-gray-400 mt-1">
-                    Solo pedidos de clientes de exportación. ¿No aparece? Revisa el tipo del cliente en Catálogos → Clientes.
+                    Solo pedidos de clientes {serie.TipoCliente === "Local" ? "locales" : "de exportación"}. ¿No aparece? Revisa el tipo del cliente en Catálogos → Clientes.
                   </p>
                 )}
               </div>
@@ -208,12 +216,21 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
                   <label className="block text-xs font-medium text-gray-500 mb-1">Subcliente</label>
                   <div className="w-full border border-gray-200 bg-gray-50 rounded-lg px-3 py-2 text-sm text-gray-700 truncate"
                     title={pedidoSel?.NombreSubcliente || ""}>
-                    {pedidoSel?.NombreSubcliente || <span className="text-gray-400">—</span>}
+                    {(!esMostrador && pedidoSel?.NombreSubcliente) || <span className="text-gray-400">—</span>}
                   </div>
                 </div>
               </div>
               {/* La excepción, no la norma: sin marcarla, la remisión solo admite producto de su
                   propia proforma. Con ella se pueden juntar sobrantes de varias para un mismo cliente. */}
+              {esMostrador ? (
+                <p className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-sm">
+                  <span className="font-semibold text-amber-800">Venta Local — mixta</span>
+                  <span className="block text-xs text-amber-700 mt-0.5">
+                    Admite producto de cualquier pedido: la etiqueta local es genérica. Si quiere, anote el
+                    nombre del comprador en Observaciones.
+                  </span>
+                </p>
+              ) : (
               <label className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-200 bg-amber-50 cursor-pointer">
                 <input type="checkbox" checked={esMixta} onChange={e => setEsMixta(e.target.checked)}
                   className="mt-0.5 w-4 h-4 accent-amber-600 shrink-0" />
@@ -225,6 +242,7 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
                   </span>
                 </span>
               </label>
+              )}
             </>
           ) : esMuestra ? (
             <p className="text-sm text-gray-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">

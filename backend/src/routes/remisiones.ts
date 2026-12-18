@@ -63,6 +63,17 @@ function mensajeLlaveForanea(mensaje: string): string {
 // destino forzados a null — así no sobrevive un AreaDestino colgado si una remisión se corrige.
 interface Serie { Tipo: string; Nombre: string; Destino: string; TipoCliente: string | null; PidePedido: number; PideEmbarque: number }
 
+// Pedidos de MOSTRADOR (usuario, 18 dic 2026): la venta local a quien llega por 4 o 5 masters sin
+// pedido propio. Va a nombre del cliente del pedido (OROPSA) y SIN subcliente, y se lleva producto de
+// cualquier pedido, porque la etiqueta local es genérica y lo que hay en bodega son pedidos anteriores
+// sin vender. Por eso la remisión queda mixta sola. Igual que la exportación de Red Lobster contra
+// 2026-100, pero ahí la casilla de mixta se marca a mano.
+// El subcliente se quita en la REMISIÓN, no en el pedido: los diseños de etiqueta de OROPSA cuelgan
+// del subcliente "1" del pedido (DisenoEtiquetaCliente) y sin él la producción local se queda sin etiqueta.
+export const PEDIDOS_MOSTRADOR = new Set(["2026001"]);
+export const esMixtaPara = (serie: { PidePedido: number }, codigoPedido: string | null, pidioMixta: any) =>
+  Number(serie.PidePedido) === 1 && (!!pidioMixta || (!!codigoPedido && PEDIDOS_MOSTRADOR.has(codigoPedido)));
+
 // Contenedor y sello/marchamo son obligatorios en las series con PideEmbarque = 1 (Exportación):
 // sin ellos el documento no sirve para el embarque. En las demás ni siquiera se guardan — si una
 // venta local trae esos campos por error, se descartan en vez de dejar datos sueltos en la tabla.
@@ -120,7 +131,7 @@ export async function resolverDestino(client: any, serie: Serie, body: any) {
     if (!rows.length) throw new ErrorNegocio(400, `El pedido ${codigoPedido} no existe`);
     return {
       CodigoCliente: Number(rows[0].CodigoCliente),
-      CodigoSubcliente: rows[0].CodigoSubcliente ?? null,
+      CodigoSubcliente: PEDIDOS_MOSTRADOR.has(rows[0].CodigoPedido) ? null : rows[0].CodigoSubcliente ?? null,
       AreaDestino: null,
       BodegaDestino: null,
       CodigoPedido: rows[0].CodigoPedido,
@@ -177,6 +188,7 @@ router.get("/series", requireAuth, requirePerm("remisiones", "ver"), async (req:
       PideEmbarque: Number(r.PideEmbarque) === 1,
       PidePedido: Number(r.PidePedido) === 1,
       PideLinea: Number(r.PideLinea) === 1,
+      PedidosMostrador: [...PEDIDOS_MOSTRADOR],
     })));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -591,7 +603,7 @@ router.post("/", requireAuth, requirePerm("remisiones", "crear"), async (req: Re
                                 EsMixta, Contenedor, Sello, Observaciones, CreadoPor)
         VALUES (${folio}, ${tipo}, ${fecha}, ${destino.CodigoCliente}, ${destino.CodigoSubcliente},
                 ${destino.AreaDestino}, ${destino.BodegaDestino}, ${destino.RecibidoPor}, ${destino.CodigoPedido},
-                ${Number(serieRows[0].PidePedido) === 1 && !!req.body.EsMixta ? 1 : 0},
+                ${esMixtaPara(serieRows[0], destino.CodigoPedido, req.body.EsMixta) ? 1 : 0},
                 ${embarque.Contenedor}, ${embarque.Sello},
                 ${String(req.body.Observaciones ?? "").trim() || null}, ${operador})
       `;
@@ -614,7 +626,7 @@ router.put("/:id", requireAuth, requirePerm("remisiones", "editar"), async (req:
   try {
     const remisionId = Number(req.params.id);
     const rows: any[] = await prisma.$queryRaw`
-      SELECT r.Tipo, r.Estatus, r.BodegaDestino, r.AreaDestino, se.Nombre, se.Destino, se.TipoCliente, se.PidePedido, se.PideEmbarque
+      SELECT r.Tipo, r.Estatus, r.BodegaDestino, r.AreaDestino, r.CodigoPedido, se.Nombre, se.Destino, se.TipoCliente, se.PidePedido, se.PideEmbarque
       FROM Remisiones r JOIN SerieRemision se ON r.Tipo = se.Tipo
       WHERE r.RemisionId = ${remisionId} LIMIT 1
     `;
@@ -625,11 +637,16 @@ router.put("/:id", requireAuth, requirePerm("remisiones", "editar"), async (req:
     }
     const fecha = String(req.body.Fecha ?? "").trim();
     if (!esFechaValida(fecha)) { res.status(400).json({ error: "La fecha es requerida (formato YYYY-MM-DD)" }); return; }
-    const destino = await resolverDestino(prisma, rows[0], req.body);
-    await validarTipoCliente(prisma, rows[0], destino.CodigoCliente);
-    const embarque = resolverEmbarque(rows[0], req.body);
+    // Un borrador de una serie que empezó a pedir pedido después de crearlo (Venta Local, 18 dic 2026)
+    // se sigue editando como nació, con el cliente a mano, mientras no le pongan pedido.
+    const sinPedidoDeOrigen = Number(rows[0].PidePedido) === 1 && !rows[0].CodigoPedido
+      && !String(req.body.CodigoPedido ?? "").trim();
+    const serie = sinPedidoDeOrigen ? { ...rows[0], PidePedido: 0 } : rows[0];
+    const destino = await resolverDestino(prisma, serie, req.body);
+    await validarTipoCliente(prisma, serie, destino.CodigoCliente);
+    const embarque = resolverEmbarque(serie, req.body);
     // Solo tiene sentido marcar mixta donde hay una proforma de cabecera contra la cual mezclar.
-    const esMixta = Number(rows[0].PidePedido) === 1 && !!req.body.EsMixta;
+    const esMixta = esMixtaPara(serie, destino.CodigoPedido, req.body.EsMixta);
 
     // Apagar la casilla con líneas de otras proformas ya adentro dejaría el documento en un estado
     // que confirmar rechazaría después. Se avisa acá, que es donde el usuario puede entenderlo.
