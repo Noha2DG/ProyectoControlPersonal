@@ -60,7 +60,7 @@ const B = { RemisionId: null, Lote: "ZZ542-Q005",      Clase: "E41", Talla: 346,
 
       console.log("2. Entrada de termos");
       const e = (l: any, NumeroTermo: string, HoraInicio: string, KgSinTratar: number, extra: any = {}) =>
-        T.registrarEntrada(tx, h, { ...l, NumeroTermo, HoraInicio, KgSinTratar, ConteoInicial: 62, Quimico: "CARNAL", ...extra }, OP);
+        T.registrarEntrada(tx, h, { ...l, NumeroTermo, HoraInicio, KgSinTratar, ConteoInicial: 62, Quimico: "CARNAL", TempInicio: 3, ...extra }, OP);
       const t35 = (await e(A, "35", "05:00", 56.59)).TermoId;
       const [hi]: any[] = await tx.$queryRawUnsafe(`SELECT DATE_FORMAT(HoraInicio, '%H:%i') AS h FROM HojaProceso WHERE HojaId = ?`, h);
       check(hi.h === "05:00", "el termo de las 05:00 corre el inicio de la hoja (abierta a las 06:48)");
@@ -78,7 +78,7 @@ const B = { RemisionId: null, Lote: "ZZ542-Q005",      Clase: "E41", Talla: 346,
 
       console.log("3. Salida de termos");
       const s = (id: number, HoraSalida: string, KgTratadas: number, BodegaDestino = "TUNEL") =>
-        T.registrarSalida(tx, id, { HoraSalida, KgTratadas, BodegaDestino, ConteoFinal: 58 }, OP);
+        T.registrarSalida(tx, id, { HoraSalida, KgTratadas, BodegaDestino, ConteoFinal: 58, TempSalida: 5 }, OP);
       await falla(() => s(t35, "07:00", 54.44, "PELADO"), /a dónde va/, "lo tratado no regresa a Pelado");
       const s35 = await s(t35, "07:00", 54.44);
       check(s35.Pickup === -3.8 && s35.Alerta === "PERDIDA", `termo 35: 56.59 → 54.44 = ${s35.Pickup} %, alerta de pérdida`);
@@ -154,7 +154,7 @@ const B = { RemisionId: null, Lote: "ZZ542-Q005",      Clase: "E41", Talla: 346,
       await tx.$executeRawUnsafe(`
         INSERT INTO MovimientoPiso (Tipo, FechaProduccion, BodegaDestino, Lote, Clase, Talla, FechaLote, Peso, UM, PesoKg, RegistradoPor)
         VALUES ('PROCESADO', ?, 'TRATAMIENTO', ?, ?, ?, ?, 340, 'KG', 340, ?)`, HOY, C2.Lote, C2.Clase, C2.Talla, C2.FechaLote, OP);
-      const termo = (l: any, NumeroTermo: string, KgSinTratar: number) => ({ ...l, NumeroTermo, HoraInicio: "05:00", ConteoInicial: 39, Quimico: "CARNAL", KgSinTratar });
+      const termo = (l: any, NumeroTermo: string, KgSinTratar: number) => ({ ...l, NumeroTermo, HoraInicio: "05:00", ConteoInicial: 39, Quimico: "CARNAL", TempInicio: 2.5, KgSinTratar });
       const t1 = await T.tratarDelPiso(tx, { fecha: HOY, cliente: 60, encargado: null, horaInicio: "05:00",
         termos: [termo(C2, "147", 167.21), termo(C2, "164", 164.01)], operador: OP });
       check(t1.HojaNueva && t1.Termos.length === 2 && (await piso("TRATAMIENTO", C2)) === 8.78,
@@ -170,15 +170,26 @@ const B = { RemisionId: null, Lote: "ZZ542-Q005",      Clase: "E41", Talla: 346,
       const t2 = await T.tratarDelPiso(tx, { fecha: HOY, cliente: 60, termos: [termo(C2, "200", 8.78)], operador: OP });
       check(!t2.HojaNueva && t2.HojaId === t1.HojaId, "el mismo cliente el mismo día: se suma a su hoja abierta, no abre otra");
       await T.registrarSalidas(tx, { horaSalida: "07:00", destino: "TUNEL", operador: OP, salidas: [
-        { TermoId: t1.Termos[0].TermoId, KgTratadas: 188.65, ConteoFinal: 32 }, { TermoId: t1.Termos[1].TermoId, KgTratadas: 181.97, ConteoFinal: 34 }] });
+        { TermoId: t1.Termos[0].TermoId, KgTratadas: 188.65, ConteoFinal: 32, TempSalida: 4 }, { TermoId: t1.Termos[1].TermoId, KgTratadas: 181.97, ConteoFinal: 34, TempSalida: 4 }] });
       const jg = await T.termosDeHoja(tx, t1.HojaId);
       check(jg.filter(t => t.KgTratadas != null).length === 2 && jg.every(t => t.KgTratadas == null || (t.Minutos === 120 && t.NombreDestino === "Túnel"))
         && jg.find(t => t.NumeroTermo === "147")!.Pickup === 12.8,
         "los dos salen juntos a las 07:00 al Túnel, cada uno con sus kilos (147: +12.8 %)");
       await falla(() => T.registrarSalidas(tx, { horaSalida: "07:10", destino: "TUNEL", operador: OP, salidas: [
-        { TermoId: t2.Termos[0].TermoId, KgTratadas: 9.5 }, { TermoId: 999999999, KgTratadas: 1 }] }), /Renglón 2:/, "una salida en lote también dice qué renglón falló");
+        { TermoId: t2.Termos[0].TermoId, KgTratadas: 9.5, TempSalida: 4 }, { TermoId: 999999999, KgTratadas: 1, TempSalida: 4 }] }), /Renglón 2:/, "una salida en lote también dice qué renglón falló");
       check((await T.termosDeHoja(tx, t1.HojaId)).find(t => t.NumeroTermo === "200")!.KgTratadas == null,
         "y el termo 200, que iba bien en ese lote, sigue sin salida");
+
+      // Temperatura de la solución (18 dic 2026): obligatoria al entrar y al salir.
+      const { TempInicio: _ti, ...sinTemp } = termo(C2, "201", 1) as any;
+      await falla(() => T.tratarDelPiso(tx, { fecha: HOY, cliente: 60, termos: [sinTemp], operador: OP }),
+        /temperatura de inicio/, "sin temperatura de inicio no entra el termo");
+      await falla(() => T.tratarDelPiso(tx, { fecha: HOY, cliente: 60, termos: [{ ...termo(C2, "201", 1), TempInicio: 45 }], operador: OP }),
+        /entre -10 y 40/, "una temperatura fuera de rango (45 °C) se rechaza");
+      await falla(() => T.registrarSalidas(tx, { horaSalida: "07:20", destino: "TUNEL", operador: OP, salidas: [
+        { TermoId: t2.Termos[0].TermoId, KgTratadas: 9.5 }] }), /temperatura de salida/, "sin temperatura de salida no sale el termo");
+      const t147 = (await T.termosDeHoja(tx, t1.HojaId)).find(t => t.NumeroTermo === "147")!;
+      check(t147.TempInicio === 2.5 && t147.TempSalida === 4, "el termo guarda 2.5 °C al entrar y 4.0 °C al salir");
 
       throw new Revertir();
     }, { timeout: 180000, maxWait: 15000 });

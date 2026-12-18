@@ -38,7 +38,7 @@ try {
     const [tr]: any[] = await tx.$queryRawUnsafe(`SELECT LAST_INSERT_ID() AS id`);
     const TID = Number(tr.id);
     const termo = async (n: string, pesos: number[]) => {
-      await tx.$executeRawUnsafe(`INSERT INTO Termos (TransaccionId, NumeroTermo, AlmacenActual, Capacidad) VALUES (?, ?, NULL, 150)`, TID, n);
+      await tx.$executeRawUnsafe(`INSERT INTO Termos (TransaccionId, NumeroTermo, Capacidad) VALUES (?, ?, 150)`, TID, n);
       const [t]: any[] = await tx.$queryRawUnsafe(`SELECT LAST_INSERT_ID() AS id`);
       for (const p of pesos) {
         await tx.$executeRawUnsafe(`INSERT INTO PesajeDetalle (TransaccionId, TermoId, Codigo, Peso, RegistradoPor) VALUES (?, ?, ?, ?, ?)`,
@@ -59,10 +59,10 @@ try {
     // ── 2. Tomar P901 ──
     console.log("2. Tomar el termo");
     await falla(() => T.tratarDelPiso(tx, { fecha: HOY, cliente: cli.Codigo, operador: OP, termos: [],
-      termosPelado: [{ TransaccionId: TID, NumeroTermo: "P901", HoraInicio: "08:00", Kg: 170 }] }),
+      termosPelado: [{ TransaccionId: TID, NumeroTermo: "P901", HoraInicio: "08:00", TempInicio: 3, Kg: 170 }] }),
       /cambió mientras lo escogía/, "si los kg vistos no son los de ahora (entró otra pesada), se rechaza");
     const r = await T.tratarDelPiso(tx, { fecha: HOY, cliente: cli.Codigo, operador: OP, termos: [],
-      termosPelado: [{ TransaccionId: TID, NumeroTermo: "P901", HoraInicio: "08:00", Kg: 175.75 }] });
+      termosPelado: [{ TransaccionId: TID, NumeroTermo: "P901", HoraInicio: "08:00", TempInicio: 3, Kg: 175.75 }] });
     const hoja = r.HojaId;
     const termosHoja = await T.termosDeHoja(tx, hoja);
     const th = termosHoja.find((x: any) => x.NumeroTermo === "P901");
@@ -72,7 +72,7 @@ try {
     const saldoTrat = (await T.saldoPiso(tx)).filter((x: any) => x.Lote === lote.Lote && x.Clase === "E41" && x.Talla === 321);
     ver(saldoTrat.length === 0, "el piso de Tratamiento no se queda con nada: entró y se consumió en el mismo paso");
     await falla(() => T.tratarDelPiso(tx, { fecha: HOY, cliente: cli.Codigo, operador: OP, termos: [],
-      termosPelado: [{ TransaccionId: TID, NumeroTermo: "P901", HoraInicio: "08:00" }] }),
+      termosPelado: [{ TransaccionId: TID, NumeroTermo: "P901", HoraInicio: "08:00", TempInicio: 3 }] }),
       /ya tomó el termo P901/, "no se puede tomar dos veces");
 
     // ── 3. Pelado ya no pesa en P901 ──
@@ -99,7 +99,7 @@ try {
     const linea = (await T.saldoPiso(tx)).find((x: any) => x.Lote === lote.Lote && x.Clase === "E41" && x.Talla === 321);
     const rl = await T.tratarDelPiso(tx, { fecha: HOY, cliente: cli.Codigo, operador: OP, termosPelado: [], termos: [{
       RemisionId: linea.RemisionId, Lote: linea.Lote, Clase: linea.Clase, Talla: linea.Talla, FechaLote: linea.FechaLote,
-      HoraInicio: "09:00", TodaLaLinea: true, KgSinTratar: 1 } as any] });
+      HoraInicio: "09:00", TempInicio: 3, TodaLaLinea: true, KgSinTratar: 1 } as any] });
     const tl = (await T.termosDeHoja(tx, rl.HojaId)).find((x: any) => x.TermoId === rl.Termos[0].TermoId);
     ver(linea.Termos === "P902", `la línea del piso trae de guía los termos que no se llevó Tratamiento (${linea.Termos})`);
     ver(!!tl && tl.NumeroTermo === "P902" && tl.KgSinTratar === 50.1,
@@ -112,7 +112,7 @@ try {
       `la línea del piso se divide en sus termos (${det.map((t: any) => `${t.NumeroTermo}=${t.Kg}`).join(", ")})`);
     const rt = await T.tratarDelPiso(tx, { fecha: HOY, cliente: cli.Codigo, operador: OP, termosPelado: [], termos: [{
       RemisionId: linea.RemisionId, Lote: linea.Lote, Clase: linea.Clase, Talla: linea.Talla, FechaLote: linea.FechaLote,
-      HoraInicio: "09:30", TermoPiso: true, NumeroTermo: "P902", TransaccionTermo: TID } as any] });
+      HoraInicio: "09:30", TempInicio: 3, TermoPiso: true, NumeroTermo: "P902", TransaccionTermo: TID } as any] });
     const tt = (await T.termosDeHoja(tx, rt.HojaId)).find((x: any) => x.TermoId === rt.Termos[0].TermoId);
     ver(!!tt && tt.NumeroTermo === "P902" && tt.KgSinTratar === 50.1 && tt.TransaccionPelado === TID && !tt.TomadoDePelado,
       `el termo P902 del piso entra completo (${tt?.KgSinTratar} kg) con su número, marcado como del piso`);
@@ -120,7 +120,7 @@ try {
     ver(!sigue, "y la línea ya no tiene nada al piso");
     await falla(() => T.tratarDelPiso(tx, { fecha: HOY, cliente: cli.Codigo, operador: OP, termosPelado: [], termos: [{
       RemisionId: linea.RemisionId, Lote: linea.Lote, Clase: linea.Clase, Talla: linea.Talla, FechaLote: linea.FechaLote,
-      HoraInicio: "09:30", TermoPiso: true, NumeroTermo: "P902", TransaccionTermo: TID } as any] }),
+      HoraInicio: "09:30", TempInicio: 3, TermoPiso: true, NumeroTermo: "P902", TransaccionTermo: TID } as any] }),
       /ya no tiene kilos al piso|ya no está al piso/, "no se puede meter dos veces el mismo termo");
     const q2 = await T.eliminarTermo(tx, tt!.TermoId);
     ver(q2.VolvioAPelado === false, "quitarlo de la hoja lo regresa al piso (no a Pelado), aunque Pelado ya cerró");
@@ -142,7 +142,7 @@ try {
     // ── 6. Si falla un termo, no queda nada escrito ──
     console.log("6. Todo o nada");
     await falla(() => T.tratarDelPiso(tx, { fecha: HOY, cliente: cli.Codigo, operador: OP, termos: [],
-      termosPelado: [{ TransaccionId: TID, NumeroTermo: "P901", HoraInicio: "08:00" }, { TransaccionId: TID, NumeroTermo: "NOEXISTE", HoraInicio: "08:00" }] }),
+      termosPelado: [{ TransaccionId: TID, NumeroTermo: "P901", HoraInicio: "08:00", TempInicio: 3 }, { TransaccionId: TID, NumeroTermo: "NOEXISTE", HoraInicio: "08:00", TempInicio: 3 }] }),
       /NOEXISTE de Pelado: El termo NOEXISTE no tiene pesadas/, "un termo sin pesadas hace fallar el lote");
     ver((await termoEnTratamiento(tx, TID, "P901")) === null, "y P901, que iba bien en ese lote, no quedó tomado");
 

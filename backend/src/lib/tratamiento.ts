@@ -295,7 +295,7 @@ export async function termosDeHojas(client: any, hojaIds: number[]) {
            DATE_FORMAT(t.HoraInicio, '%Y-%m-%d %H:%i') AS HoraInicio,
            DATE_FORMAT(t.HoraSalida, '%Y-%m-%d %H:%i') AS HoraSalida,
            TIMESTAMPDIFF(MINUTE, t.HoraInicio, t.HoraSalida) AS Minutos,
-           t.ConteoInicial, t.ConteoFinal, t.QuimicoCodigo, q.Nombre AS NombreQuimico,
+           t.ConteoInicial, t.ConteoFinal, t.QuimicoCodigo, q.Nombre AS NombreQuimico, t.TempInicio, t.TempSalida,
            tr.PesoKg AS KgTratadas, tr.BodegaDestino, b.Nombre AS NombreDestino,
            (SELECT ROUND(SUM(d.PesoKg), 2) FROM MovimientoPiso d
              WHERE d.ConsumoId = c.MovimientoId AND d.Tipo = 'DIFERENCIA') AS KgDiferencia
@@ -324,6 +324,8 @@ export async function termosDeHojas(client: any, hojaIds: number[]) {
       ConteoInicial: r.ConteoInicial == null ? null : Number(r.ConteoInicial),
       ConteoFinal: r.ConteoFinal == null ? null : Number(r.ConteoFinal),
       KgDiferencia: r.KgDiferencia == null ? null : Number(r.KgDiferencia),
+      TempInicio: r.TempInicio == null ? null : Number(r.TempInicio),
+      TempSalida: r.TempSalida == null ? null : Number(r.TempSalida),
       Pickup: p, Alerta: alertaPickup(p),
     };
   });
@@ -426,7 +428,7 @@ async function termoParaEditar(tx: any, termoId: number) {
   const [c]: any[] = await tx.$queryRawUnsafe(`
     SELECT c.MovimientoId, c.HojaDestinoId, c.RemisionId, c.Lote, c.Clase, c.Talla,
            DATE_FORMAT(c.FechaLote, '%Y-%m-%d') AS FechaLote, c.PesoKg, c.NumeroTermo, c.TransaccionId,
-           DATE_FORMAT(t.HoraInicio, '%Y-%m-%d %H:%i:%s') AS HoraInicio
+           DATE_FORMAT(t.HoraInicio, '%Y-%m-%d %H:%i:%s') AS HoraInicio, t.HoraSalida, t.TempSalida
       FROM MovimientoPiso c JOIN TratamientoTermo t ON t.ConsumoId = c.MovimientoId
      WHERE c.MovimientoId = ? FOR UPDATE`, termoId);
   if (!c) throw new ErrorNegocio(404, "Termo no encontrado");
@@ -454,6 +456,18 @@ const conteo = (v: any, que: string) => {
   const n = Number(v);
   if (!Number.isInteger(n) || n <= 0) throw new ErrorNegocio(400, `El conteo ${que} debe ser un entero mayor que cero`);
   return n;
+};
+
+// Temperatura de la solución al meter y al sacar el termo (usuario, 18 dic 2026): obligatoria. Los
+// estudios piden la solución abajo de 4 °C; el rango solo frena lo mal tecleado (4 escrito 40).
+export const TEMP_MIN = -10, TEMP_MAX = 40;
+const temperatura = (v: any, que: string) => {
+  if (v == null || v === "") throw new ErrorNegocio(400, `Falta la temperatura ${que}`);
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < TEMP_MIN || n > TEMP_MAX) {
+    throw new ErrorNegocio(400, `La temperatura ${que} debe estar entre ${TEMP_MIN} y ${TEMP_MAX} °C`);
+  }
+  return Number(n.toFixed(1));
 };
 
 const kilos = (v: any, que: string) => {
@@ -514,6 +528,7 @@ export async function eliminarHoja(tx: any, hojaId: number) {
 
 export type Entrada = Clave & {
   NumeroTermo?: string | null; HoraInicio: string; ConteoInicial?: any; Quimico?: any; KgSinTratar?: any;
+  TempInicio?: any;   // °C de la solución al meter el termo: obligatoria al registrar
   AceptarDiferencia?: boolean;
   // La línea del piso entra COMPLETA, con los kg que tenga al piso en ese momento (usuario, 10 nov
   // 2026: se trata tal como llega de Pelado, sin anotar termo ni pesar). KgSinTratar se ignora.
@@ -536,6 +551,7 @@ export async function registrarEntrada(tx: any, hojaId: number, e: Entrada, oper
   let kg = todaLaLinea || e.TermoPiso ? 0 : kilos(e.KgSinTratar, "sin tratar");
   const quimico = await validarQuimico(tx, e.Quimico);
   const conteoIni = conteo(e.ConteoInicial, "inicial");
+  const tempIni = temperatura(e.TempInicio, "de inicio");
   const clave: Clave = {
     RemisionId: e.RemisionId == null || (e.RemisionId as any) === "" ? null : Number(e.RemisionId),
     Lote: String(e.Lote ?? "").trim(), Clase: String(e.Clase ?? "").trim(),
@@ -597,8 +613,8 @@ export async function registrarEntrada(tx: any, hojaId: number, e: Entrada, oper
       exceso, exceso, numero, termoId, operador);
   }
   await tx.$executeRawUnsafe(`
-    INSERT INTO TratamientoTermo (ConsumoId, HoraInicio, ConteoInicial, QuimicoCodigo) VALUES (?, ?, ?, ?)`,
-    termoId, ini, conteoIni, quimico);
+    INSERT INTO TratamientoTermo (ConsumoId, HoraInicio, ConteoInicial, QuimicoCodigo, TempInicio) VALUES (?, ?, ?, ?, ?)`,
+    termoId, ini, conteoIni, quimico, tempIni);
   // La hoja empieza con su primer termo: si el papel arrancó antes que el sistema, se corre.
   if (!hoja.Ini || ini < hoja.Ini) {
     await tx.$executeRawUnsafe(`UPDATE HojaProceso SET HoraInicio = ? WHERE HojaId = ?`, ini, hojaId);
@@ -636,6 +652,9 @@ export async function editarEntrada(tx: any, termoId: number, e: Partial<Entrada
   if (e.Quimico !== undefined) {
     await tx.$executeRawUnsafe(`UPDATE TratamientoTermo SET QuimicoCodigo = ? WHERE ConsumoId = ?`, await validarQuimico(tx, e.Quimico), termoId);
   }
+  if (e.TempInicio !== undefined) {
+    await tx.$executeRawUnsafe(`UPDATE TratamientoTermo SET TempInicio = ? WHERE ConsumoId = ?`, temperatura(e.TempInicio, "de inicio"), termoId);
+  }
   if (e.KgSinTratar !== undefined) {
     const kg = kilos(e.KgSinTratar, "sin tratar");
     if (Math.abs(kg - Number(c.PesoKg)) > 0.001) {
@@ -655,7 +674,7 @@ export async function editarEntrada(tx: any, termoId: number, e: Partial<Entrada
   return { ok: true };
 }
 
-export type Salida = { HoraSalida: string; ConteoFinal?: any; KgTratadas: any; BodegaDestino: string };
+export type Salida = { HoraSalida: string; ConteoFinal?: any; KgTratadas: any; BodegaDestino: string; TempSalida?: any };
 
 /** Quita la salida de un termo, solo si lo tratado sigue al piso del destino (nadie lo tomó). */
 async function quitarSalida(tx: any, termoId: number) {
@@ -671,7 +690,7 @@ async function quitarSalida(tx: any, termoId: number) {
   await tx.$executeRawUnsafe(
     `DELETE FROM MovimientoPiso WHERE ConsumoId = ? AND Tipo IN ('TRASLADO','GANANCIA','MERMA')`, termoId);
   await tx.$executeRawUnsafe(
-    `UPDATE TratamientoTermo SET HoraSalida = NULL, ConteoFinal = NULL WHERE ConsumoId = ?`, termoId);
+    `UPDATE TratamientoTermo SET HoraSalida = NULL, ConteoFinal = NULL, TempSalida = NULL WHERE ConsumoId = ?`, termoId);
   return true;
 }
 
@@ -687,6 +706,10 @@ export async function registrarSalida(tx: any, termoId: number, s: Salida, opera
   const conteoFin = conteo(s.ConteoFinal, "final");
   if (!/^\d{2}:\d{2}$/.test(String(s.HoraSalida ?? ""))) throw new ErrorNegocio(400, "Falta la hora de salida");
   const salida = finDesdeHora(String(c.HoraInicio), String(s.HoraSalida));
+  // Obligatoria en toda salida nueva. Al corregir una salida de antes de la temperatura (18 dic 2026),
+  // se deja vacía si no la ponen: ya nadie la sabe.
+  const corrigeViejo = c.HoraSalida != null && c.TempSalida == null && (s.TempSalida == null || s.TempSalida === "");
+  const tempSal = corrigeViejo ? null : temperatura(s.TempSalida, "de salida");
 
   await quitarSalida(tx, termoId);
   const sin = Number(c.PesoKg);
@@ -711,7 +734,7 @@ export async function registrarSalida(tx: any, termoId: number, s: Salida, opera
       hoja.Fecha, hoja.HojaId, ...comun, -dif, -dif, c.NumeroTermo, termoId, operador);
   }
   await tx.$executeRawUnsafe(
-    `UPDATE TratamientoTermo SET HoraSalida = ?, ConteoFinal = ? WHERE ConsumoId = ?`, salida, conteoFin, termoId);
+    `UPDATE TratamientoTermo SET HoraSalida = ?, ConteoFinal = ?, TempSalida = ? WHERE ConsumoId = ?`, salida, conteoFin, tempSal, termoId);
   const p = pickup(sin, trat);
   return { ok: true, Pickup: p, Alerta: alertaPickup(p) };
 }
@@ -863,6 +886,8 @@ const ORIGEN: Record<string, string> = {
   INGRESO: "Remisión de bodega", TRASLADO: "Traslado de otra hoja", BAJADO: "Bajado de una mesa", COLA: "Cola de Descabezado",
 };
 
+const promedioTemp = (xs: number[]) => (xs.length ? Number((xs.reduce((s, x) => s + x, 0) / xs.length).toFixed(1)) : null);
+
 export async function reporteDia(client: any, fecha: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new ErrorNegocio(400, "Fecha inválida");
   const hojas = await listarHojas(client, fecha);
@@ -897,15 +922,17 @@ export async function reporteDia(client: any, fecha: string) {
     const m = new Map<string, any>();
     for (const t of termos) {
       const k = clave(t);
-      const g = m.get(k) ?? { ...base(t), Termos: 0, KgSinTratar: 0, KgTratadas: 0, BaseSalida: 0, Alertas: 0 };
+      const g = m.get(k) ?? { ...base(t), Termos: 0, KgSinTratar: 0, KgTratadas: 0, BaseSalida: 0, Alertas: 0, _ti: [], _ts: [] };
       g.Termos++; g.KgSinTratar = r2(g.KgSinTratar + t.KgSinTratar);
+      if (t.TempInicio != null) g._ti.push(t.TempInicio);
+      if (t.TempSalida != null) g._ts.push(t.TempSalida);
       if (t.KgTratadas != null) { g.KgTratadas = r2(g.KgTratadas + t.KgTratadas); g.BaseSalida = r2(g.BaseSalida + t.KgSinTratar); }
       if (t.Alerta) g.Alertas++;
       m.set(k, g);
     }
-    return [...m.values()].map(g => {
+    return [...m.values()].map(({ _ti, _ts, ...g }) => {
       const p = pickup(g.BaseSalida, g.BaseSalida > 0 ? g.KgTratadas : null);
-      return { ...g, KgEnTermo: r2(g.KgSinTratar - g.BaseSalida), KgGanados: r2(g.KgTratadas - g.BaseSalida), Pickup: p, Alerta: alertaPickup(p) };
+      return { ...g, TempInicio: promedioTemp(_ti), TempSalida: promedioTemp(_ts), KgEnTermo: r2(g.KgSinTratar - g.BaseSalida), KgGanados: r2(g.KgTratadas - g.BaseSalida), Pickup: p, Alerta: alertaPickup(p) };
     });
   };
   const porLote = agrupar(t => `${t.Lote}|${t.Clase}|${t.Talla}`,
@@ -931,7 +958,10 @@ export async function reporteDia(client: any, fecha: string) {
     Fecha: fecha,
     PickupMaximo: PICKUP_MAXIMO,
     Hojas: porHoja,
-    Totales: tot,
+    Totales: { ...tot,
+      // Temperatura promedio de la solución en el día (solo los termos que la tienen anotada).
+      TempInicio: promedioTemp(termos.map(t => t.TempInicio).filter((v): v is number => v != null)),
+      TempSalida: promedioTemp(termos.map(t => t.TempSalida).filter((v): v is number => v != null)) },
     Cuadre: {
       InicioKg: Number(ini.Kg), RecibidoKg: recibidoKg, TomadoTermosKg: sum(deTermos),
       DiferenciasKg: sum(diferencias), OtrasSalidasKg: sum(otras),
@@ -1028,7 +1058,7 @@ export async function termosEnPelado(client: any) {
   }));
 }
 
-export type TermoPelado = { TransaccionId: any; NumeroTermo: any; HoraInicio: string; Kg?: any };
+export type TermoPelado = { TransaccionId: any; NumeroTermo: any; HoraInicio: string; Kg?: any; TempInicio?: any };
 
 /** Tratamiento toma un termo de Pelado y lo mete a la hoja (ver arriba). */
 export async function tomarTermoDePelado(tx: any, hojaId: number, fecha: string, x: TermoPelado, operador: string) {
@@ -1077,7 +1107,7 @@ export async function tomarTermoDePelado(tx: any, hojaId: number, fecha: string,
     fecha, BODEGA, t.Lote, t.ClasePT, Number(t.Talla), t.FechaLote, peso, um, kg, numero, t.Lote, t.ClaseOrigen, id, operador);
   const e = await registrarEntrada(tx, hojaId, {
     RemisionId: null, Lote: String(t.Lote), Clase: String(t.ClasePT), Talla: Number(t.Talla), FechaLote: t.FechaLote,
-    NumeroTermo: numero, HoraInicio: x.HoraInicio, KgSinTratar: kg,
+    NumeroTermo: numero, HoraInicio: x.HoraInicio, KgSinTratar: kg, TempInicio: x.TempInicio,
   }, operador);
   await tx.$executeRawUnsafe(`UPDATE MovimientoPiso SET TransaccionId = ? WHERE MovimientoId = ?`, id, e.TermoId);
   return { ...e, TransaccionId: id, NumeroTermo: numero, Kg: kg };
@@ -1130,7 +1160,7 @@ export async function tratarDelPiso(tx: any, p: {
 
 /** Varios termos salen juntos: hora y destino comunes, kg tratadas y conteo final de cada uno. */
 export async function registrarSalidas(tx: any, p: {
-  horaSalida: string; destino: string; salidas: { TermoId: any; KgTratadas: any; ConteoFinal?: any }[]; operador: string;
+  horaSalida: string; destino: string; salidas: { TermoId: any; KgTratadas: any; ConteoFinal?: any; TempSalida?: any }[]; operador: string;
 }) {
   if (!Array.isArray(p.salidas) || !p.salidas.length) throw new ErrorNegocio(400, "No escogió ningún termo");
   return todoONada(async deshacer => {
@@ -1143,7 +1173,7 @@ export async function registrarSalidas(tx: any, p: {
           `SELECT COUNT(*) AS n FROM MovimientoPiso WHERE ConsumoId = ? AND Tipo = 'TRASLADO'`, Number(s.TermoId));
         if (Number(ya?.n) > 0) throw new ErrorNegocio(400, "Ese termo ya salió: use \"Corregir salida\"");
         out.push(await registrarSalida(tx, Number(s.TermoId),
-          { HoraSalida: p.horaSalida, BodegaDestino: p.destino, KgTratadas: s.KgTratadas, ConteoFinal: s.ConteoFinal }, p.operador));
+          { HoraSalida: p.horaSalida, BodegaDestino: p.destino, KgTratadas: s.KgTratadas, ConteoFinal: s.ConteoFinal, TempSalida: s.TempSalida }, p.operador));
         deshacer(() => deshacerSalida(tx, Number(s.TermoId)));
       } catch (err) { conIndice(i, err); }
     }

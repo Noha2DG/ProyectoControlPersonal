@@ -121,14 +121,37 @@ const Paso = ({ n, children }) => (
   <p className="text-xs font-semibold uppercase tracking-wider text-gray-500"><span className="text-blue-600">{n}</span> · {children}</p>
 );
 
+/* ── Temperatura de la solución ──────────────────────────────────── */
+// Obligatoria al meter y al sacar cada termo (usuario, 18 dic 2026). El rango es el mismo del servidor:
+// solo frena lo mal tecleado. Los estudios piden la solución abajo de 4 °C.
+const TEMP_MIN = -10, TEMP_MAX = 40;
+const tempValida = (v) => v !== "" && v != null && Number.isFinite(Number(v)) && Number(v) >= TEMP_MIN && Number(v) <= TEMP_MAX;
+const fmtTemp = (v) => (v == null ? null : `${Number(v).toFixed(1)} °C`);
+
+function CampoTemp({ value, onChange, autoFocus = false, className = "", ...rest }) {
+  const malo = value !== "" && !tempValida(value);
+  return (
+    <span className={`inline-flex items-center gap-1 ${className}`}>
+      <input type="number" inputMode="decimal" step="0.1" min={TEMP_MIN} max={TEMP_MAX} value={value} autoFocus={autoFocus}
+        onChange={e => onChange(e.target.value)} placeholder="°C" {...rest}
+        className={`w-20 rounded border px-1.5 py-1 text-sm ${malo ? "border-red-400 bg-red-50" : value === "" ? "border-amber-400 bg-amber-50" : "border-gray-300 bg-white"}`} />
+      <span className="text-xs text-gray-500">°C</span>
+    </span>
+  );
+}
+
+// Al teclear la temperatura de un renglón se copia a los renglones que aún no la tienen: los termos
+// que entran (o salen) juntos suelen llevar la misma solución. Cada uno se puede cambiar después.
+const conTemp = (xs, esEste, campo, valor) => xs.map(x => (esEste(x) || x[campo] === "" ? { ...x, [campo]: valor } : x));
+
 function ModalTratar({ termosPiso = [], termosPelado = [], fecha, hojas, clientes, empleados, onConfirmar, onCerrar }) {
   const [filtro, setFiltro] = useState("");
   const [cliente, setCliente] = useState("");
   const [encargado, setEncargado] = useState("");
   // Un renglón por cosa que entra: primero los termos de Pelado, luego las líneas del piso.
   const [items, setItems] = useState(() => [
-    ...termosPelado.map(t => ({ tipo: "PELADO", key: `P|${llavePelado(t)}`, t, Kg: t.Kg, HoraInicio: horaGT() })),
-    ...termosPiso.map(({ l, t }) => ({ tipo: "PISO", key: `L|${llaveTermoPiso(l, t)}`, l, b: t, Kg: t.Kg, HoraInicio: horaGT() })),
+    ...termosPelado.map(t => ({ tipo: "PELADO", key: `P|${llavePelado(t)}`, t, Kg: t.Kg, HoraInicio: horaGT(), TempInicio: "" })),
+    ...termosPiso.map(({ l, t }) => ({ tipo: "PISO", key: `L|${llaveTermoPiso(l, t)}`, l, b: t, Kg: t.Kg, HoraInicio: horaGT(), TempInicio: "" })),
   ]);
   const [errorEn, setErrorEn] = useState(null);   // { key, error }
   const [ocupado, setOcupado] = useState(false);
@@ -142,6 +165,7 @@ function ModalTratar({ termosPiso = [], termosPelado = [], fecha, hojas, cliente
   const hojaDelCliente = cliente ? hojas.find(h => h.Estatus === "Abierta" && h.ClienteCodigo === Number(cliente)) : null;
 
   const hora = (key, valor) => setItems(xs => xs.map(x => (x.key === key ? { ...x, HoraInicio: valor } : x)));
+  const temp = (key, valor) => setItems(xs => conTemp(xs, x => x.key === key, "TempInicio", valor));
   const quitar = (key) => setItems(xs => xs.filter(x => x.key !== key));
   const pelado = items.filter(x => x.tipo === "PELADO");
   const piso = items.filter(x => x.tipo === "PISO");
@@ -150,6 +174,8 @@ function ModalTratar({ termosPiso = [], termosPelado = [], fecha, hojas, cliente
   const problema = !cliente ? "Escoja el pedido del cliente."
     : !items.length ? "No quedó nada por tratar."
     : items.some(x => !x.HoraInicio) ? "Falta la hora de inicio de algún renglón."
+    : items.some(x => x.TempInicio === "") ? "Falta la temperatura de inicio de algún renglón."
+    : items.some(x => !tempValida(x.TempInicio)) ? `La temperatura va de ${TEMP_MIN} a ${TEMP_MAX} °C.`
     : null;
 
   const guardar = async () => {
@@ -158,13 +184,13 @@ function ModalTratar({ termosPiso = [], termosPelado = [], fecha, hojas, cliente
       ClienteCodigo: Number(cliente), Encargado: encargado || null, // La hoja nueva arranca con la hora más temprana de sus renglones: ya no se pide aparte.
       HoraInicio: items.map(x => x.HoraInicio).filter(Boolean).sort()[0] ?? horaGT(), FechaProduccion: fecha,
       // Cada termo del piso entra completo, con lo que le queda (el servidor lo calcula).
-      Termos: piso.map(({ l, b, HoraInicio }) => ({
+      Termos: piso.map(({ l, b, HoraInicio, TempInicio }) => ({
         RemisionId: l.RemisionId, Lote: l.Lote, Clase: l.Clase, Talla: l.Talla, FechaLote: l.FechaLote,
-        HoraInicio, TermoPiso: true, NumeroTermo: b.NumeroTermo, TransaccionTermo: b.TransaccionId,
+        HoraInicio, TempInicio: Number(TempInicio), TermoPiso: true, NumeroTermo: b.NumeroTermo, TransaccionTermo: b.TransaccionId,
       })),
       // Con los kg que se vieron: si entró otra pesada mientras tanto, el servidor avisa en vez de
       // llevarse un termo distinto del que se escogió.
-      TermosPelado: pelado.map(({ t, HoraInicio }) => ({ TransaccionId: t.TransaccionId, NumeroTermo: t.NumeroTermo, HoraInicio, Kg: t.Kg })),
+      TermosPelado: pelado.map(({ t, HoraInicio, TempInicio }) => ({ TransaccionId: t.TransaccionId, NumeroTermo: t.NumeroTermo, HoraInicio, TempInicio: Number(TempInicio), Kg: t.Kg })),
     });
     setOcupado(false);
     if (!r) return;   // guardado: el padre cierra
@@ -227,7 +253,7 @@ function ModalTratar({ termosPiso = [], termosPelado = [], fecha, hojas, cliente
       {/* 2 · Lo que entra: tal como llega de Pelado */}
       <section className="space-y-2 border-t border-gray-200 pt-4">
         <Paso n="2">Lo que entra a tratamiento</Paso>
-        <p className="text-xs text-gray-500">Entra tal como llega de Pelado: cada termo completo, con lo que pesaron en él.</p>
+        <p className="text-xs text-gray-500">Entra tal como llega de Pelado: cada termo completo, con lo que pesaron en él. Anote la hora y la <b>temperatura de la solución</b> al meterlo.</p>
 
         <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
           {items.map(x => {
@@ -255,6 +281,7 @@ function ModalTratar({ termosPiso = [], termosPelado = [], fecha, hojas, cliente
                 <span className="w-28 shrink-0 text-right font-semibold text-gray-800">{fmtNum(x.Kg)} <span className="text-xs font-normal text-gray-400">kg</span></span>
                 <input type="time" value={x.HoraInicio} onChange={e => hora(x.key, e.target.value)} aria-label="Inicio"
                   className="w-28 shrink-0 rounded border border-gray-300 bg-white px-1.5 py-1" />
+                <CampoTemp value={x.TempInicio} onChange={v => temp(x.key, v)} aria-label="Temperatura de inicio" className="shrink-0" />
                 {items.length > 1 ? (
                   <button type="button" onClick={() => quitar(x.key)} title="No tratar esto" aria-label="No tratar esto"
                     className="h-7 w-7 shrink-0 rounded text-lg leading-none text-gray-400 hover:bg-red-50 hover:text-red-600">&times;</button>
@@ -359,12 +386,13 @@ function Canastas({ lineas, onLineas, autoFocus = false }) {
 function ModalSalidas({ termos, destinos, destinoSugerido, pickupMaximo, onConfirmar, onCerrar }) {
   const [horaSalida, setHoraSalida] = useState(horaGT());
   const [destino, setDestino] = useState(destinoSugerido || "");
-  const [filas, setFilas] = useState(() => termos.map(t => ({ t, ConteoFinal: "", lineas: [""] })));
+  const [filas, setFilas] = useState(() => termos.map(t => ({ t, ConteoFinal: "", TempSalida: "", lineas: [""] })));
   const [errorEn, setErrorEn] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const set = (id, campo, v) => setFilas(fs => fs.map(f => (f.t.TermoId === id ? { ...f, [campo]: v } : f)));
+  const setTemp = (id, v) => setFilas(fs => conTemp(fs, f => f.t.TermoId === id, "TempSalida", v));
   const kgDe = (f) => sumaCanastas(f.lineas);
-  const completo = horaSalida && destino && filas.every(f => kgDe(f) > 0);
+  const completo = horaSalida && destino && filas.every(f => kgDe(f) > 0 && tempValida(f.TempSalida));
   // Totales de lo que sale junto. El pick-up del total es solo de los termos ya pesados: contar los
   // kg sin tratar de uno que falta pesar se leería como pérdida.
   const totalSin = filas.reduce((s, f) => s + Number(f.t.KgSinTratar || 0), 0);
@@ -394,7 +422,7 @@ function ModalSalidas({ termos, destinos, destinoSugerido, pickupMaximo, onConfi
           <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
             <tr>
               <th className="text-left px-2 py-2"># Termo</th><th className="text-left px-2 py-2">Entró</th>
-              <th className="text-right px-2 py-2">Kg sin tratar</th><th className="text-left px-2 py-2">Conteo fin.</th>
+              <th className="text-right px-2 py-2">Kg sin tratar</th><th className="text-left px-2 py-2">Temp. salida</th><th className="text-left px-2 py-2">Conteo fin.</th>
               <th className="text-left px-2 py-2">Kg tratadas (por canasta)</th><th className="text-right px-2 py-2">% Pick-up</th>
             </tr>
           </thead>
@@ -408,7 +436,7 @@ function ModalSalidas({ termos, destinos, destinoSugerido, pickupMaximo, onConfi
             <tr className="bg-slate-100">
               <td className="px-2 py-1.5" colSpan={2}><EncabezadoLote g={g} /></td>
               <td className="px-2 py-1.5 text-right font-semibold whitespace-nowrap">{fmtNum(sinLote)}</td>
-              <td />
+              <td /><td />
               <td className="px-2 py-1.5 font-semibold whitespace-nowrap">{pesadosLote.length ? `${fmtNum(tratLote)} kg` : ""}</td>
               <td className="px-2 py-1.5 text-right whitespace-nowrap"><Pickup valor={pLote} alerta={alertaDe(pLote, pickupMaximo)} /></td>
             </tr>
@@ -417,8 +445,12 @@ function ModalSalidas({ termos, destinos, destinoSugerido, pickupMaximo, onConfi
               return (
                 <tr key={f.t.TermoId} className={`[&>td]:align-top ${errorEn?.Indice === i ? "bg-red-50" : ""}`}>
                   <td className="pl-5 pr-2 py-1.5 font-mono font-semibold">{f.t.NumeroTermo ?? <span className="font-sans text-[11px] uppercase text-gray-400">del piso</span>}</td>
-                  <td className="px-2 py-1.5">{hora(f.t.HoraInicio)}</td>
+                  <td className="px-2 py-1.5">
+                    {hora(f.t.HoraInicio)}
+                    {f.t.TempInicio != null && <span className="block text-[11px] text-gray-500">{fmtTemp(f.t.TempInicio)}</span>}
+                  </td>
                   <td className="px-2 py-1.5 text-right">{fmtNum(f.t.KgSinTratar)}</td>
+                  <td className="px-2 py-1.5"><CampoTemp value={f.TempSalida} onChange={v => setTemp(f.t.TermoId, v)} aria-label="Temperatura de salida" /></td>
                   <td className="px-2 py-1.5">
                     <input type="number" inputMode="numeric" value={f.ConteoFinal} onChange={e => set(f.t.TermoId, "ConteoFinal", e.target.value)}
                       className="w-20 border border-gray-300 rounded px-2 py-1 text-sm" />
@@ -438,7 +470,7 @@ function ModalSalidas({ termos, destinos, destinoSugerido, pickupMaximo, onConfi
               <tr>
                 <td className="px-2 py-2 text-xs uppercase text-gray-500" colSpan={2}>Total · {filas.length} termos</td>
                 <td className="px-2 py-2 text-right whitespace-nowrap">{fmtNum(totalSin)}</td>
-                <td />
+                <td /><td />
                 <td className="px-2 py-2 whitespace-nowrap">
                   {fmtNum(totalTrat)} <span className="text-xs font-normal text-gray-500">kg · {totalCanastas} canasta{totalCanastas !== 1 ? "s" : ""}</span>
                   {faltan > 0 && <span className="block text-[11px] font-normal text-amber-700">falta{faltan > 1 ? "n" : ""} {faltan} por pesar</span>}
@@ -450,12 +482,15 @@ function ModalSalidas({ termos, destinos, destinoSugerido, pickupMaximo, onConfi
         </table>
       </div>
       {errorEn && <p className="text-sm text-red-600">{errorEn.error} No se guardó nada: corrija y vuelva a intentar.</p>}
+      {!completo && filas.some(f => !tempValida(f.TempSalida)) && (
+        <p className="text-xs text-amber-700">Falta la temperatura de salida de {filas.filter(f => !tempValida(f.TempSalida)).length === 1 ? "un termo" : "algunos termos"} ({TEMP_MIN} a {TEMP_MAX} °C).</p>
+      )}
       <Botones texto="Registrar salida" ocupado={ocupado} deshabilitado={!completo} onCancelar={onCerrar}
         onAceptar={async () => {
           setOcupado(true); setErrorEn(null);
           const r = await onConfirmar({
             HoraSalida: horaSalida, BodegaDestino: destino,
-            Salidas: filas.map(f => ({ TermoId: f.t.TermoId, KgTratadas: kgDe(f), ConteoFinal: f.ConteoFinal === "" ? null : Number(f.ConteoFinal) })),
+            Salidas: filas.map(f => ({ TermoId: f.t.TermoId, KgTratadas: kgDe(f), TempSalida: Number(f.TempSalida), ConteoFinal: f.ConteoFinal === "" ? null : Number(f.ConteoFinal) })),
           });
           setOcupado(false);
           if (r) setErrorEn({ Indice: r.Indice ?? null, error: r.error });
@@ -469,8 +504,11 @@ function ModalEntrada({ linea, termo, quimicos, quimicoSugerido, onConfirmar, on
   const editando = !!termo;
   const [f, setF] = useState(() => editando ? {
     NumeroTermo: termo.NumeroTermo ?? "", HoraInicio: hora(termo.HoraInicio),
-    Quimico: termo.QuimicoCodigo ?? "", KgSinTratar: String(termo.KgSinTratar),
-  } : { NumeroTermo: "", HoraInicio: horaGT(), Quimico: quimicoSugerido ?? "", KgSinTratar: "" });
+    Quimico: termo.QuimicoCodigo ?? "", KgSinTratar: String(termo.KgSinTratar), TempInicio: termo.TempInicio == null ? "" : String(termo.TempInicio),
+  } : { NumeroTermo: "", HoraInicio: horaGT(), Quimico: quimicoSugerido ?? "", KgSinTratar: "", TempInicio: "" });
+  // Un termo de antes del 18 dic 2026 no tiene temperatura: al corregirlo se puede dejar vacía.
+  const tempOpcional = editando && termo.TempInicio == null;
+  const tempOk = f.TempInicio === "" ? tempOpcional : tempValida(f.TempInicio);
   const [ocupado, setOcupado] = useState(false);
   const set = (k) => (e) => setF(x => ({ ...x, [k]: e.target.value }));
   const base = editando ? termo : linea;
@@ -491,6 +529,10 @@ function ModalEntrada({ linea, termo, quimicos, quimicoSugerido, onConfirmar, on
           className={`${campo} ${dePelado ? "bg-gray-100" : ""}`} autoFocus={!dePelado} /></div>
         <div><Etiqueta>Inicio trat.</Etiqueta><input type="time" value={f.HoraInicio} onChange={set("HoraInicio")} className={campo} /></div>
         <div className="col-span-2">
+          <Etiqueta>Temp. inicio{tempOpcional ? " (no se anotó)" : ""}</Etiqueta>
+          <CampoTemp value={f.TempInicio} onChange={v => setF(x => ({ ...x, TempInicio: v }))} />
+        </div>
+        <div className="col-span-2">
           <Etiqueta>Tipo de químico</Etiqueta>
           <select value={f.Quimico} onChange={set("Quimico")} className={campo}>
             <option value="">—</option>
@@ -506,10 +548,11 @@ function ModalEntrada({ linea, termo, quimicos, quimicoSugerido, onConfirmar, on
         </div>
       </div>
       <Botones texto={editando ? "Guardar" : "Registrar entrada"} ocupado={ocupado}
-        deshabilitado={!f.HoraInicio || !(Number(f.KgSinTratar) > 0)} onCancelar={onCerrar}
+        deshabilitado={!f.HoraInicio || !(Number(f.KgSinTratar) > 0) || !tempOk} onCancelar={onCerrar}
         onAceptar={async () => {
           setOcupado(true);
-          const datos = { ...f, KgSinTratar: Number(f.KgSinTratar) };
+          const datos = { ...f, KgSinTratar: Number(f.KgSinTratar), TempInicio: Number(f.TempInicio) };
+          if (f.TempInicio === "") delete datos.TempInicio;
           if (yaSalio || dePelado) delete datos.KgSinTratar;
           if (dePelado) delete datos.NumeroTermo;
           await onConfirmar(datos);
@@ -528,8 +571,13 @@ function ModalSalida({ termo, destinos, destinoSugerido, pickupMaximo, quimicos 
   const [f, setF] = useState({
     HoraSalida: hora(termo.HoraSalida) || horaGT(), ConteoFinal: termo.ConteoFinal ?? "",
     BodegaDestino: termo.BodegaDestino || destinoSugerido || "",
+    TempSalida: termo.TempSalida == null ? "" : String(termo.TempSalida),
   });
-  const [ent, setEnt] = useState({ NumeroTermo: termo.NumeroTermo ?? "", HoraInicio: hora(termo.HoraInicio), Quimico: termo.QuimicoCodigo ?? "" });
+  const [ent, setEnt] = useState({ NumeroTermo: termo.NumeroTermo ?? "", HoraInicio: hora(termo.HoraInicio), Quimico: termo.QuimicoCodigo ?? "",
+    TempInicio: termo.TempInicio == null ? "" : String(termo.TempInicio) });
+  // Los termos de antes del 18 dic 2026 no tienen temperatura: al corregirlos se pueden dejar vacías.
+  const salOk = f.TempSalida === "" ? editando && termo.TempSalida == null : tempValida(f.TempSalida);
+  const entOk = !editando || (ent.TempInicio === "" ? termo.TempInicio == null : tempValida(ent.TempInicio));
   const setE = (k) => (e) => setEnt(x => ({ ...x, [k]: e.target.value }));
   // Al corregir se parte del total guardado como una sola canasta: el desglose no se guarda.
   const [lineas, setLineas] = useState(() => (termo.KgTratadas != null ? [String(termo.KgTratadas), ""] : [""]));
@@ -543,13 +591,14 @@ function ModalSalida({ termo, destinos, destinoSugerido, pickupMaximo, quimicos 
     <Marco titulo={`${editando ? "Editar" : "Salida de"} ${nombreTermo(termo)}`} onClose={onCerrar}>
       <div className="text-sm bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
         <p><span className="font-mono font-bold">{termo.Lote}</span> · {termo.DescripcionTalla}</p>
-        <p className="text-xs text-gray-500">Entró a las {hora(termo.HoraInicio)} con <b>{fmtNum(termo.KgSinTratar)} kg</b> sin tratar</p>
+        <p className="text-xs text-gray-500">Entró a las {hora(termo.HoraInicio)}{termo.TempInicio != null ? ` a ${fmtTemp(termo.TempInicio)}` : ""} con <b>{fmtNum(termo.KgSinTratar)} kg</b> sin tratar</p>
       </div>
       {editando && (
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-4 gap-3">
           <div><Etiqueta># Termo</Etiqueta><input value={ent.NumeroTermo} onChange={setE("NumeroTermo")} disabled={dePelado}
             className={`${campo} ${dePelado ? "bg-gray-100" : ""}`} /></div>
           <div><Etiqueta>Inicio trat.</Etiqueta><input type="time" value={ent.HoraInicio} onChange={setE("HoraInicio")} className={campo} /></div>
+          <div><Etiqueta>Temp. inicio</Etiqueta><CampoTemp value={ent.TempInicio} onChange={v => setEnt(x => ({ ...x, TempInicio: v }))} /></div>
           <div>
             <Etiqueta>Tipo de químico</Etiqueta>
             <select value={ent.Quimico} onChange={setE("Quimico")} className={campo}>
@@ -557,12 +606,14 @@ function ModalSalida({ termo, destinos, destinoSugerido, pickupMaximo, quimicos 
               {quimicos.map(q => <option key={q.Codigo} value={q.Codigo}>{q.Nombre}</option>)}
             </select>
           </div>
-          <p className="col-span-3 -mt-1 text-xs text-gray-400">Los kg sin tratar no se cambian aquí: para eso, quite la salida.</p>
+          <p className="col-span-4 -mt-1 text-xs text-gray-400">Los kg sin tratar no se cambian aquí: para eso, quite la salida.</p>
         </div>
       )}
       <div className="grid grid-cols-2 gap-3">
         <div><Etiqueta>Salida trat.</Etiqueta><input type="time" value={f.HoraSalida} onChange={set("HoraSalida")} className={campo} /></div>
+        <div><Etiqueta>Temp. salida</Etiqueta><CampoTemp value={f.TempSalida} onChange={v => setF(x => ({ ...x, TempSalida: v }))} /></div>
         <div><Etiqueta>Conteo final</Etiqueta><input type="number" inputMode="numeric" value={f.ConteoFinal} onChange={set("ConteoFinal")} className={campo} /></div>
+        <div />
         <div>
           <Etiqueta>Kg tratadas (por canasta)</Etiqueta>
           <Canastas lineas={lineas} onLineas={setLineas} autoFocus />
@@ -582,7 +633,7 @@ function ModalSalida({ termo, destinos, destinoSugerido, pickupMaximo, quimicos 
       {alerta === "PERDIDA" && <p className="text-xs text-red-600">Sale pesando menos de lo que entró. Se registra tal cual, como alerta: revise tiempo y dosis.</p>}
       {alerta === "EXCEDE" && <p className="text-xs text-amber-700">Pasa del máximo de {pickupMaximo} %. Se registra, pero conviene revisar el peso o la dosis.</p>}
       <Botones texto={editando ? "Guardar" : "Registrar salida"} ocupado={ocupado}
-        deshabilitado={!f.HoraSalida || !(kgTratadas > 0) || !f.BodegaDestino || (editando && !ent.HoraInicio)} onCancelar={onCerrar}
+        deshabilitado={!f.HoraSalida || !(kgTratadas > 0) || !f.BodegaDestino || (editando && !ent.HoraInicio) || !salOk || !entOk} onCancelar={onCerrar}
         onAceptar={async () => {
           setOcupado(true);
           // Solo lo de la entrada que cambió: el número de un termo de Pelado no se toca.
@@ -591,8 +642,10 @@ function ModalSalida({ termo, destinos, destinoSugerido, pickupMaximo, quimicos 
             if (!dePelado && ent.NumeroTermo !== (termo.NumeroTermo ?? "")) entrada.NumeroTermo = ent.NumeroTermo;
             if (ent.HoraInicio !== hora(termo.HoraInicio)) entrada.HoraInicio = ent.HoraInicio;
             if (ent.Quimico !== (termo.QuimicoCodigo ?? "")) entrada.Quimico = ent.Quimico;
+            if (ent.TempInicio !== "" && Number(ent.TempInicio) !== termo.TempInicio) entrada.TempInicio = Number(ent.TempInicio);
           }
-          await onConfirmar({ ...f, ConteoFinal: f.ConteoFinal === "" ? null : Number(f.ConteoFinal), KgTratadas: kgTratadas }, entrada);
+          await onConfirmar({ ...f, TempSalida: f.TempSalida === "" ? null : Number(f.TempSalida),
+            ConteoFinal: f.ConteoFinal === "" ? null : Number(f.ConteoFinal), KgTratadas: kgTratadas }, entrada);
           setOcupado(false);
         }} />
     </Marco>
@@ -903,8 +956,14 @@ function TablaTermos({ hoja, abierta, pickupMaximo, puedeCrear, puedeEditar, pue
                     {t.NumeroTermo ?? <span className="font-sans text-[11px] font-semibold uppercase text-gray-400">del piso</span>}
                     {t.TomadoDePelado && <span className="block font-sans text-[10px] font-semibold text-cyan-700" title={`Transacción #${t.TransaccionPelado} de Pelado`}>de Pelado</span>}
                   </td>
-                  <td className="px-2 py-1.5">{hora(t.HoraInicio)}</td>
-                  <td className="px-2 py-1.5">{hora(t.HoraSalida) || <span className="text-blue-600 text-xs">en termo</span>}</td>
+                  <td className="px-2 py-1.5">
+                    {hora(t.HoraInicio)}
+                    {t.TempInicio != null && <span className="block text-[11px] text-gray-500">{fmtTemp(t.TempInicio)}</span>}
+                  </td>
+                  <td className="px-2 py-1.5">
+                    {hora(t.HoraSalida) || <span className="text-blue-600 text-xs">en termo</span>}
+                    {t.TempSalida != null && <span className="block text-[11px] text-gray-500">{fmtTemp(t.TempSalida)}</span>}
+                  </td>
                   <td className="px-2 py-1.5 text-right">{t.ConteoFinal ?? "—"}</td>
                   <td className="px-2 py-1.5 whitespace-nowrap">{fmtTiempo(t.Minutos)}</td>
                   <td className="px-2 py-1.5">{t.NombreQuimico || "—"}</td>

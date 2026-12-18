@@ -57,7 +57,7 @@ const TALLAS = [336, 341, 346, 351, 356, 366];   // 36/40 … 110/130, escala de
           const sin = Number(entre(2, 170).toFixed(2));
           const ini = reloj + i * 5;
           const { TermoId } = await T.registrarEntrada(tx, HojaId, {
-            ...l, NumeroTermo: String(Math.round(entre(1, 400))), HoraInicio: hhmm(ini),
+            ...l, NumeroTermo: String(Math.round(entre(1, 400))), HoraInicio: hhmm(ini), TempInicio: 3,
             ConteoInicial: Math.round(entre(36, 120)), Quimico: azar() < 0.85 ? "CARNAL" : "ALTEZA", KgSinTratar: sin,
           }, OP);
           termos++;
@@ -66,7 +66,7 @@ const TALLAS = [336, 341, 346, 351, 356, 366];   // 36/40 … 110/130, escala de
           const r = azar();
           const p = r < 0.08 ? entre(-10, -1) : r < 0.14 ? entre(21, 35) : entre(5, 15);
           await T.registrarSalida(tx, TermoId, {
-            HoraSalida: hhmm(ini + Math.round(entre(100, 130))), ConteoFinal: Math.round(entre(32, 110)),
+            HoraSalida: hhmm(ini + Math.round(entre(100, 130))), ConteoFinal: Math.round(entre(32, 110)), TempSalida: 5,
             KgTratadas: Number((sin * (1 + p / 100)).toFixed(2)), BodegaDestino: uno(preferidos),
           }, OP);
         }
@@ -85,9 +85,9 @@ const TALLAS = [336, 341, 346, 351, 356, 366];   // 36/40 … 110/130, escala de
               VALUES ('PROCESADO', ?, 'TRATAMIENTO', ?, ?, ?, ?, 100, 'KG', 100, ?)`, HOY, chico.Lote, chico.Clase, chico.Talla, chico.FechaLote, OP);
             const sin = Number(entre(97, 99.5).toFixed(2));
             const { TermoId } = await T.registrarEntrada(tx, HojaId, {
-              ...chico, NumeroTermo: String(Math.round(entre(1, 400))), HoraInicio: hhmm(reloj + n * 5),
+              ...chico, NumeroTermo: String(Math.round(entre(1, 400))), HoraInicio: hhmm(reloj + n * 5), TempInicio: 3,
               ConteoInicial: 60, Quimico: "CARNAL", KgSinTratar: sin }, OP);
-            await T.registrarSalida(tx, TermoId, { HoraSalida: hhmm(reloj + n * 5 + 120), ConteoFinal: 55,
+            await T.registrarSalida(tx, TermoId, { HoraSalida: hhmm(reloj + n * 5 + 120), ConteoFinal: 55, TempSalida: 5,
               KgTratadas: Number((sin * 1.1).toFixed(2)), BodegaDestino: "TUNEL" }, OP);
             termos++;
             terminar.push(T.claveDe(chico));

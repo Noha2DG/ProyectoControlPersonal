@@ -36,8 +36,8 @@ const corteDe = (t) => `${t.Clase} · ${String(t.DescripcionClase ?? "").replace
 // apretaban hasta pegarse unas con otras ("4" y "1 min" se leían "41 min"). Lo que no cabe se recorta
 // con "…" en su celda, nunca se pinta encima de la vecina.
 const COLUMNAS = [
-  ["Termo", "6%"], ["Lote", "12%"], ["Talla", "7%"], ["Horario", "10%"], ["Tiempo h:mm", "6%"], ["Conteo fin.", "8%"],
-  ["Químico", "7%"], ["Corte", "12%"], ["Kg sin tratar", "7%", true], ["Kg tratadas", "7%", true], ["% Pick-up", "9%", true], ["Va a", "9%"],
+  ["Termo", "6%"], ["Lote", "11%"], ["Talla", "7%"], ["Horario", "10%"], ["Tiempo h:mm", "6%"], ["°C ini → sal", "8%"], ["Conteo fin.", "6%"],
+  ["Químico", "7%"], ["Corte", "9%"], ["Kg sin tratar", "7%", true], ["Kg tratadas", "7%", true], ["% Pick-up", "8%", true], ["Va a", "8%"],
 ];
 const CELDA = "py-0.5 px-1.5 truncate";
 
@@ -105,6 +105,8 @@ export function ContenidoHojaTratamiento({ hoja, pickupMaximo = 20 }) {
                   <td className={CELDA}>{x.DescripcionTalla}</td>
                   <td className={`${CELDA} tabular-nums`}>{hora(x.HoraInicio)}–{x.HoraSalida ? hora(x.HoraSalida) : "en termo"}</td>
                   <td className={`${CELDA} tabular-nums`}>{fmtTiempo(x.Minutos)}</td>
+                  {/* Temperatura de la solución al meter y al sacar el termo (desde el 18 dic 2026). */}
+                  <td className={`${CELDA} tabular-nums`}>{x.TempInicio != null ? x.TempInicio.toFixed(1) : "—"} → {x.TempSalida != null ? x.TempSalida.toFixed(1) : "—"}</td>
                   <td className={CELDA}>{x.ConteoFinal ?? "—"}</td>
                   <td className={CELDA}>{x.NombreQuimico || "—"}</td>
                   <td className={`${CELDA} text-slate-700`} title={`${x.Clase} ${x.DescripcionClase ?? ""}`}>{corteDe(x)}</td>
@@ -118,7 +120,7 @@ export function ContenidoHojaTratamiento({ hoja, pickupMaximo = 20 }) {
             </tbody>
             <tfoot>
               <tr className="font-bold" style={{ borderTop: `2px solid ${C.marea}` }}>
-                <td colSpan={8} className={`${CELDA} text-right uppercase text-[9px] text-slate-500`}>Totales</td>
+                <td colSpan={9} className={`${CELDA} text-right uppercase text-[9px] text-slate-500`}>Totales</td>
                 <td className={`${CELDA} text-right tabular-nums`}>{fmtNum(t.KgRecibidos)}</td>
                 <td className={`${CELDA} text-right tabular-nums`} style={{ color: C.coral }}>{fmtNum(t.KgTratados)}</td>
                 <td className={`${CELDA} text-right tabular-nums ${colorPickupCelda(t.Pickup, t.Alerta)}`}>{pct(t.Pickup)}</td>

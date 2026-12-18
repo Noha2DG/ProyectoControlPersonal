@@ -50,6 +50,10 @@ const TdKilos = ({ g }) => (<>
   <td className={`${TD} ${R} tabular-nums whitespace-nowrap`} style={colorAlerta(g.Alerta)}>{pct(g.Pickup)}</td>
 </>);
 
+// Temperatura promedio de la solución (inicio → salida); "—" donde no se anotó (antes del 18 dic 2026).
+const grados = (v) => (v == null ? "—" : Number(v).toFixed(1));
+const TdTemp = ({ g }) => <td className={`${TD} ${R} tabular-nums whitespace-nowrap`}>{grados(g.TempInicio)} → {grados(g.TempSalida)}</td>;
+
 const suma = (xs, f) => xs.reduce((s, x) => s + Number(f(x) || 0), 0);
 // Fila de total: raya marea arriba y en negrita, como los totales de la Hoja de pallet.
 const FilaTotal = ({ children }) => <tfoot><tr className="font-bold" style={{ borderTop: `1.5px solid ${C.marea}`, color: C.marea }}>{children}</tr></tfoot>;
@@ -159,19 +163,21 @@ export function ContenidoReporte({ r }) {
         <div className={SECCION}>
           <TituloSeccion>2 · Tratado por lote</TituloSeccion>
           <table className="w-full print-table border-collapse">
-            <Cabeza><th className={TH}>Lote</th><th className={TH}>Producto / corte</th><th className={TH}>Talla</th><ThKilos /></Cabeza>
+            <Cabeza><th className={TH}>Lote</th><th className={TH}>Producto / corte</th><th className={TH}>Talla</th>
+              <th className={`${THK}`} title="Temperatura promedio de la solución al meter y al sacar los termos">°C ini → sal</th><ThKilos /></Cabeza>
             <tbody>
               {r.PorLote.map((g, i) => (
                 <tr key={`${g.Lote}|${g.Clase}|${g.Talla}`} style={zebra(i)}>
                   <td className={`${TD} font-mono whitespace-nowrap`}>{g.Lote}</td>
                   <td className={TD}>{g.Clase} {g.DescripcionClase}</td>
                   <td className={`${TD} whitespace-nowrap`}>{g.DescripcionTalla}</td>
+                  <TdTemp g={g} />
                   <TdKilos g={g} />
                 </tr>
               ))}
-              {r.PorLote.length === 0 && <Vacio span={8}>Nada tratado en la jornada</Vacio>}
+              {r.PorLote.length === 0 && <Vacio span={9}>Nada tratado en la jornada</Vacio>}
             </tbody>
-            {r.PorLote.length > 0 && <FilaTotal><Rotulo span={3} /><TdKilos g={kilosDe(T)} /></FilaTotal>}
+            {r.PorLote.length > 0 && <FilaTotal><Rotulo span={3} /><TdTemp g={T} /><TdKilos g={kilosDe(T)} /></FilaTotal>}
           </table>
         </div>
 
