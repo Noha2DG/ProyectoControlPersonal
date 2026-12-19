@@ -559,11 +559,12 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
 
   return (
     <div className="fixed inset-0 z-[60] bg-white overflow-y-auto" role="dialog" aria-label="Análisis histórico de Empanizado">
-      <div className="sticky top-0 z-30 bg-[#d1fae5] border-b-4 border-[#fde047] shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
-          <div className="mr-auto">
-            <h2 className="text-xl font-black text-stone-900 leading-tight">Análisis histórico · <span className="text-[#065f46]">Empanizado</span></h2>
-            <p className="text-xs text-stone-900/60">Días cerrados (hasta ayer). El día en curso está en Producción por persona.</p>
+      {/* Fijo arriba solo en pantalla ancha: en el teléfono el encabezado se come media pantalla (usuario, 19 dic). */}
+      <div className="md:sticky top-0 z-30 bg-[#d1fae5] border-b-4 border-[#fde047] shadow-sm">
+        <div className="relative max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+          <div className="mr-auto pr-10 md:pr-0">
+            <h2 className="text-lg sm:text-xl font-black text-stone-900 leading-tight">Análisis histórico · <span className="text-[#065f46]">Empanizado</span></h2>
+            <p className="hidden sm:block text-xs text-stone-900/60">Días cerrados (hasta ayer). El día en curso está en Producción por persona.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="text-stone-900/80">Del</span>
@@ -575,7 +576,7 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
                 className={`px-2.5 py-1.5 rounded-lg border text-sm font-semibold ${hasta === ayer && desde === sumarDias(ayer, -n) ? "bg-[#065f46] border-[#065f46] text-white" : "border-[#065f46]/30 text-stone-900 hover:bg-[#065f46]/10"}`}>{t}</button>
             ))}
           </div>
-          <button onClick={onCerrar} aria-label="Cerrar" className="text-stone-900/60 hover:text-stone-900 hover:bg-[#065f46]/10 rounded-lg p-2 text-2xl leading-none">&times;</button>
+          <button onClick={onCerrar} aria-label="Cerrar" className="absolute right-2 top-2 md:static text-stone-900/60 hover:text-stone-900 hover:bg-[#065f46]/10 rounded-lg p-2 text-2xl leading-none">&times;</button>
         </div>
         <div className="max-w-7xl mx-auto px-4 pb-3 flex flex-wrap items-center gap-2">
           <Segmentos etiqueta="Destino" valor={destino} onCambio={v => { setDestino(v); setDia(null); }}
