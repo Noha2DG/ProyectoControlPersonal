@@ -114,14 +114,14 @@ function Cambio({ a, b, inverso = false, chico = false, neutro = false }) {
   );
 }
 
-function Tarjeta({ t, v, u, a, b, d = 2, principal = false, inverso = false, neutro = false, ayuda }) {
+function Tarjeta({ t, v, u, a, b, d = 2, principal = false, inverso = false, neutro = false, ayuda, pie = null }) {
   const fmt = x => num(x, d);
   return (
     <div title={ayuda} className={`rounded-xl px-3 py-2 shadow-sm min-w-[9.5rem] flex-1 ${principal ? "" : "bg-[#a7f3d0]/55 text-stone-900"}`} style={principal ? { background: VERDE, color: MENTA } : undefined}>
       <div className={`text-[10px] uppercase tracking-wider font-semibold ${principal ? "text-white/80" : "text-stone-600"}`}>{t}</div>
       <div className="text-2xl font-extrabold tabular-nums leading-tight" style={principal ? { color: AMARILLO } : undefined}>{fmt(v)}{u && <span className={`ml-1 text-xs font-semibold ${principal ? "text-white/80" : "text-stone-500"}`}>{u}</span>}</div>
       <div className={`mt-0.5 flex items-center gap-2 text-xs tabular-nums ${principal ? "text-white" : "text-stone-600"}`}>
-        <span>{fmt(a)} → {fmt(b)}</span>
+        <span>{pie ?? `${fmt(a)} → ${fmt(b)}`}</span>
         {principal
           ? <span className="font-bold">{(() => { const c = cambio(a, b); return c == null ? "" : `${Math.abs(c) < UMBRAL ? "●" : c > 0 ? "▲" : "▼"} ${pct(c)}`; })()}</span>
           : <Cambio a={a} b={b} inverso={inverso} neutro={neutro} chico />}
@@ -199,7 +199,7 @@ const barraPath = (x, y0, y1, w, r = 4) => {
  * arriba y el nombre al final de cada línea. Cada valor va escrito (pantallas táctiles: sin pasada del mouse).
  */
 function Grafica({ dias, series, formato = num, meta = null, alto = 190, tipo = "linea", hover, setHover,
-                   seleccionado, onDia, corte, periodos, conTendencia = false, detalle }) {
+                   seleccionado, onDia, corte, periodos, conTendencia = false, detalle, fondo = null }) {
   const [ref, ancho] = useAncho();
   const n = dias.length;
   const multi = series.length > 1;
@@ -259,6 +259,16 @@ function Grafica({ dias, series, formato = num, meta = null, alto = 190, tipo = 
 
   return (
     <div ref={ref} className="relative select-none">
+      {fondo?.leyenda?.length > 1 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1 text-[11px] text-stone-500">
+          <span>Fondo:</span>
+          {fondo.leyenda.map(p => (
+            <span key={p.nombre} className="inline-flex items-center gap-1">
+              <span className="inline-block w-3 h-3 rounded-sm ring-1 ring-black/5" style={{ background: p.color, opacity: 0.35 }} />{p.nombre}
+            </span>
+          ))}
+        </div>
+      )}
       {multi && (
         <div className="flex flex-wrap gap-x-4 gap-y-1 mb-1 text-xs text-stone-600">
           {series.map(s => (
@@ -270,6 +280,15 @@ function Grafica({ dias, series, formato = num, meta = null, alto = 190, tipo = 
       )}
       {ancho > 0 && (
         <svg width={W} height={H} className="block" role="img" aria-label={series.map(s => s.nombre).join(", ")}>
+          {/* Fondo por producto (usuario, 19 dic 2026): tinte muy suave del producto que se trabajó ese día;
+              un día con dos productos se parte a lo ancho según sus libras. */}
+          {fondo?.dias && dias.map((d, i) => {
+            let x0 = padL + paso * i;
+            return (fondo.dias[d] ?? []).map(({ nombre, color, parte }) => {
+              const w = paso * parte, x = x0; x0 += w;
+              return <rect key={`${d}${nombre}`} x={x} y={padT} width={w} height={H - padT - padB} fill={color} opacity="0.09" />;
+            });
+          })}
           {seleccionado && dias.includes(seleccionado) && (
             <rect x={padL + paso * dias.indexOf(seleccionado)} y={padT} width={paso} height={H - padT - padB} fill="#fef3c7" />
           )}
@@ -480,29 +499,50 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
   const A = useMemo(() => sumar(sel.filter(r => setA.has(r.f))), [sel, setA]);
   const B = useMemo(() => sumar(sel.filter(r => setB.has(r.f))), [sel, setB]);
   const porDia = useMemo(() => new Map([...agrupar(sel, r => r.f)].map(([d, rs]) => [d, sumar(rs)])), [sel]);
+  const diaT = dia ? porDia.get(dia) ?? null : null;
   const serieDia = campo => Object.fromEntries(dias.map(d => [d, porDia.get(d)?.[campo] ?? null]));
 
   // Por banda (sin el filtro de banda) y por producto (sin el filtro de producto).
   const bandas = useMemo(() => [...agrupar(elegir({ bd: "*" }), bandaDe)].map(([codigo, rs]) => ({
-    codigo, nombre: nombreBanda(codigo), color: colorBanda(codigo), t: sumar(rs),
+    codigo, nombre: nombreBanda(codigo), color: colorBanda(codigo), t: sumar(rs), tDia: dia ? sumar(rs.filter(r => r.f === dia)) : null,
     A: sumar(rs.filter(r => setA.has(r.f))), B: sumar(rs.filter(r => setB.has(r.f))),
     porDia: Object.fromEntries([...agrupar(rs, r => r.f)].map(([d, x]) => [d, sumar(x).LbHora])),
-  })).sort((x, y) => bandasHay.indexOf(x.codigo) - bandasHay.indexOf(y.codigo)), [elegir, bandaDe, nombreBanda, colorBanda, setA, setB, bandasHay]);
+  })).sort((x, y) => bandasHay.indexOf(x.codigo) - bandasHay.indexOf(y.codigo)), [elegir, bandaDe, nombreBanda, colorBanda, setA, setB, bandasHay, dia]);
   const productos = useMemo(() => {
     const rs = deDestino.filter(r => r.p !== "*" && (banda === "*" || bandaDe(r) === banda));
     const totA = sumar(rs.filter(r => setA.has(r.f))).Libras, totB = sumar(rs.filter(r => setB.has(r.f))).Libras, totT = sumar(rs).Libras;
+    const totD = dia ? sumar(rs.filter(r => r.f === dia)).Libras : 0;
     return ordenarProductos([...new Set(rs.map(r => r.p))]).map((pr, i) => {
       const x = rs.filter(r => r.p === pr), a = sumar(x.filter(r => setA.has(r.f))), b = sumar(x.filter(r => setB.has(r.f))), t = sumar(x);
-      return { nombre: pr, color: colorProducto(pr, i), t, A: a, B: b, parte: totT ? (t.Libras / totT) * 100 : null,
+      const tDia = dia ? sumar(x.filter(r => r.f === dia)) : null;
+      return { nombre: pr, color: colorProducto(pr, i), t, tDia, parteDia: tDia && totD ? (tDia.Libras / totD) * 100 : null, A: a, B: b, parte: totT ? (t.Libras / totT) * 100 : null,
         parteA: totA ? (a.Libras / totA) * 100 : 0, parteB: totB ? (b.Libras / totB) * 100 : 0,
         porDia: Object.fromEntries([...agrupar(x, r => r.f)].map(([d, y]) => [d, sumar(y).LbHora])) };
     });
-  }, [deDestino, banda, bandaDe, setA, setB, colorProducto]);
+  }, [deDestino, banda, bandaDe, setA, setB, colorProducto, dia]);
+  // Qué producto se trabajó cada día (libras del destino y banda elegidos), para el fondo de las gráficas.
+  // Un producto con menos del 10 % del día no se pinta: el día queda del producto principal.
+  const fondo = useMemo(() => {
+    const rs = deDestino.filter(r => r.p !== "*" && (banda === "*" || bandaDe(r) === banda));
+    const orden = ordenarProductos([...new Set(rs.map(r => r.p))]);
+    const color = Object.fromEntries(orden.map((p, i) => [p, colorProducto(p, i)]));
+    const diasF = {};
+    for (const [d, x] of agrupar(rs, r => r.f)) {
+      const lb = [...agrupar(x, r => r.p)].map(([p, y]) => ({ nombre: p, lb: sumar(y).Libras || 0 }));
+      const tot = lb.reduce((a, b) => a + b.lb, 0);
+      const vale = lb.filter(z => tot && z.lb / tot >= 0.1);
+      const tv = vale.reduce((a, b) => a + b.lb, 0);
+      diasF[d] = vale.sort((a, b) => orden.indexOf(a.nombre) - orden.indexOf(b.nombre))
+        .map(z => ({ nombre: z.nombre, color: color[z.nombre], parte: z.lb / tv }));
+    }
+    const usados = new Set(Object.values(diasF).flat().map(z => z.nombre));
+    return { dias: diasF, leyenda: orden.filter(p => usados.has(p)).map(p => ({ nombre: p, color: color[p] })) };
+  }, [deDestino, banda, bandaDe, colorProducto]);
   const porDestino = useMemo(() => Object.keys(destinos).map(D => {
     const rs = filas.filter(r => r.d === D && (producto === "*" ? r.p === "*" : r.p === producto) && (banda === "*" || bandaDe(r) === banda));
     const ds = [...new Set(rs.map(r => r.f))].sort(), c = Math.ceil(ds.length / 2), sa = new Set(ds.slice(0, c));
-    return { D, t: sumar(rs), A: sumar(rs.filter(r => sa.has(r.f))), B: sumar(rs.filter(r => !sa.has(r.f))) };
-  }), [filas, destinos, producto, banda, bandaDe]);
+    return { D, t: sumar(rs), tDia: dia ? sumar(rs.filter(r => r.f === dia)) : null, A: sumar(rs.filter(r => sa.has(r.f))), B: sumar(rs.filter(r => !sa.has(r.f))) };
+  }), [filas, destinos, producto, banda, bandaDe, dia]);
 
   // Ritmo de una banda por día (para el detalle de la persona): mismo destino y producto.
   const ritmoBanda = useCallback(bd => {
@@ -587,7 +627,7 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
             opciones={[["*", "Todos"], ...productosHay.map((p, i) => [p, p, colorProducto(p, i)])]} />}
           {dia && (
             <button onClick={() => setDia(null)} className="px-2.5 py-1 rounded-lg bg-[#fde047] text-stone-900 ring-1 ring-[#065f46]/30 text-sm font-semibold hover:bg-[#facc15]">
-              Personas del {etiqueta(dia)} ✕
+              Día {etiqueta(dia)} ✕
             </button>
           )}
           {cargando && <span className="text-xs text-stone-900/60">Cargando…</span>}
@@ -602,22 +642,31 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
 
         {datos && sel.length > 0 && <>
           <div className="flex flex-wrap gap-2">
-            <Tarjeta t="Lb/hora ponderada" v={tot.LbHora} a={A.LbHora} b={B.LbHora} principal ayuda="Libras válidas ÷ horas de todas las personas: el ritmo del área" />
-            <Tarjeta t="Libras por día" v={tot.LibrasDia} d={0} u="lb" a={A.LibrasDia} b={B.LibrasDia} />
+            {/* Al tocar un día en una gráfica (usuario, 19 dic 2026) las tarjetas y las tablas pasan a ese día,
+                comparado contra el promedio del periodo; tocarlo otra vez (o el chip amarillo) regresa. */}
+            {diaT ? <>
+              <Tarjeta t={`Lb/hora · ${etiqueta(dia)}`} v={diaT.LbHora} a={tot.LbHora} b={diaT.LbHora} principal pie={`promedio ${num(tot.LbHora)}`} ayuda="Ritmo de ese día contra el promedio del periodo" />
+              <Tarjeta t={`Libras · ${etiqueta(dia)}`} v={diaT.Libras} d={0} u="lb" a={tot.LibrasDia} b={diaT.Libras} pie={`promedio ${num(tot.LibrasDia, 0)}`} />
+            </> : <>
+              <Tarjeta t="Lb/hora ponderada" v={tot.LbHora} a={A.LbHora} b={B.LbHora} principal ayuda="Libras válidas ÷ horas de todas las personas: el ritmo del área" />
+              <Tarjeta t="Libras por día" v={tot.LibrasDia} d={0} u="lb" a={A.LibrasDia} b={B.LibrasDia} />
+            </>}
           </div>
           <div className="text-xs text-stone-900/70 -mt-2">
-            {ent(tot.Libras)} lb y {ent(tot.Bandejas)} bandejas en {tot.Dias} días trabajados · {nombres[0].toLowerCase()}: {periodos[0]} · {nombres[1].toLowerCase()}: {periodos[1]}{filtroTxt ? ` · ${filtroTxt}` : ""}
+            {diaT
+              ? `${etiqueta(dia)}: ${ent(diaT.Libras)} lb y ${ent(diaT.Bandejas)} bandejas · ${ent(diaT.PersonasDia)} personas · ${num(diaT.HorasPersona, 1)} h c/u${filtroTxt ? ` · ${filtroTxt}` : ""} · toque el día otra vez para ver todo el periodo`
+              : <>{ent(tot.Libras)} lb y {ent(tot.Bandejas)} bandejas en {tot.Dias} días trabajados · {nombres[0].toLowerCase()}: {periodos[0]} · {nombres[1].toLowerCase()}: {periodos[1]}{filtroTxt ? ` · ${filtroTxt}` : ""}</>}
           </div>
 
           <div className="grid lg:grid-cols-2 gap-4">
             <Seccion t="Ritmo por día (Lb/hora)" sub="Con su línea de tendencia y la meta">
               <Grafica dias={dias} series={[{ key: "r", nombre: "Lb/hora", color: TOTAL, valores: serieDia("LbHora") }]} meta={META_LBH} conTendencia
-                hover={hover} setHover={setHover} seleccionado={dia} onDia={verDia} corte={corte} periodos={periodos}
+                hover={hover} setHover={setHover} seleccionado={dia} onDia={verDia} corte={corte} periodos={periodos} fondo={fondo}
                 detalle={d => { const x = porDia.get(d); return x ? `${ent(x.PersonasDia)} personas · ${num(x.HorasPersona, 1)} h c/u` : ""; }} />
             </Seccion>
             <Seccion t="Libras por día" sub="Todas las bandejas pesadas">
               <Grafica dias={dias} series={[{ key: "l", nombre: "Libras", color: TOTAL, valores: serieDia("Libras") }]} tipo="barra" conTendencia formato={(v, d = 0) => num(v, d)}
-                hover={hover} setHover={setHover} seleccionado={dia} onDia={verDia} corte={corte} periodos={periodos}
+                hover={hover} setHover={setHover} seleccionado={dia} onDia={verDia} corte={corte} periodos={periodos} fondo={fondo}
                 detalle={d => { const x = porDia.get(d); return x ? `${ent(x.Bandejas)} bandejas` : ""; }} />
             </Seccion>
           </div>
@@ -625,20 +674,20 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
 
           <Seccion t={vista === "banda" ? "Ritmo por banda" : "Ritmo por producto"}
             sub={vista === "banda" ? `Lb/hora de cada banda (con 3 días o más)${producto !== "*" ? ` · ${producto}` : ""}` : `Lb/hora de cada producto${banda !== "*" ? ` · ${nombreBanda(banda)}` : ""}`}>
-            <Grafica dias={dias} series={seriesRitmo} meta={META_LBH} alto={300} hover={hover} setHover={setHover} seleccionado={dia} onDia={verDia} corte={corte} periodos={periodos} />
+            <Grafica dias={dias} series={seriesRitmo} meta={META_LBH} alto={300} hover={hover} setHover={setHover} seleccionado={dia} onDia={verDia} corte={corte} periodos={periodos} fondo={fondo} />
           </Seccion>
 
           <div className="grid lg:grid-cols-3 gap-4">
             <Seccion t="Por banda" sub="Pers. = personas por día. Toque una banda para filtrar">
-              <TablaGrupos filas={bandas.map(b => ({ ...b, k: b.codigo, color: b.codigo === SIN ? null : b.color, activo: banda === b.codigo }))}
+              <TablaGrupos filas={bandas.filter(b => !dia || b.tDia?.Libras).map(b => ({ ...b, t: b.tDia ?? b.t, k: b.codigo, color: b.codigo === SIN ? null : b.color, activo: banda === b.codigo }))}
                 onElegir={k => setBanda(b => (b === k ? "*" : k))} extra={["Pers.", x => num(x.t.PersonasDia, 1)]} />
             </Seccion>
             <Seccion t="Por producto" sub="Toque un producto para filtrar">
-              <TablaGrupos filas={productos.map(p => ({ k: p.nombre, ...p, activo: producto === p.nombre }))}
+              <TablaGrupos filas={productos.filter(p => !dia || p.tDia?.Libras).map(p => ({ k: p.nombre, ...p, t: p.tDia ?? p.t, parte: dia ? p.parteDia : p.parte, activo: producto === p.nombre }))}
                 onElegir={k => setProducto(p => (p === k ? "*" : k))} extra={["% lb", x => `${num(x.parte, 0)} %`]} />
             </Seccion>
             <Seccion t="Por destino" sub="Exportación y venta local, lado a lado">
-              <TablaGrupos filas={porDestino.filter(x => x.t.Dias).map(x => ({ k: x.D, nombre: destinos[x.D].titulo, ...x, activo: destino === x.D }))}
+              <TablaGrupos filas={porDestino.filter(x => dia ? x.tDia?.Libras : x.t.Dias).map(x => ({ k: x.D, nombre: destinos[x.D].titulo, ...x, t: x.tDia ?? x.t, activo: destino === x.D }))}
                 onElegir={k => { setDestino(k); setDia(null); }} extra={["Pers.", x => num(x.t.PersonasDia, 1)]} />
             </Seccion>
           </div>
