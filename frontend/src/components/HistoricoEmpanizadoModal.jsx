@@ -28,12 +28,21 @@ const UMBRAL = 3;            // % de cambio desde el que se dice "subió" o "baj
 // El TOTAL (toda el área, todos los productos, o la persona en su detalle) va en tinta pizarra, gruesa:
 // es "el conjunto", no una categoría más. Antes era el ámbar de Empanizado y se confundía con los
 // colores (usuario, 18 dic 2026: "entre los colores confunde, todo se ve anaranjado"). Los colores quedan
-// solo para lo que se compara: bandas y productos. La tendencia va en gris medio y punteada.
-const TOTAL = "#334155";
+// solo para lo que se compara: bandas y productos. La tendencia va en ámbar #d97706, gruesa y punteada (en gris no se veía, 18 dic).
+// Paleta 60-30-10 (usuario, 18 dic 2026, elegida entre tres vistas previas): 60 % blanco (fondo, gráficas
+// y tablas), 30 % menta #a7f3d0 (encabezado, tarjetas secundarias, bordes, fila marcada), 10 % verde
+// #065f46 (solo acentos: filtro activo, rango elegido, tarjeta principal). Descartadas: ciruela/crema/lima
+// ("demasiado oscuro") y crema/salvia/rojo (el rojo se leía como alarma). El total de las gráficas va en
+// tinta casi negra: el verde ya lo usan la Banda 2, Coco y el "arriba de la meta".
+// Amarillo #fde047 como chispa (usuario, 18 dic: "un poco de amarillo"): cifra de la tarjeta principal,
+// raya bajo el encabezado y el chip del día elegido. No en gráficas: ahí se confundiría con "bajo la meta".
+const VERDE = "#065f46", MENTA = "#a7f3d0", FONDO = "#ffffff", TINTA = "#1c1917", AMARILLO = "#fde047";
+const TOTAL = TINTA;
 // Bandas y mesas: paleta validada (dataviz validate_palette, 17 dic 2026: CVD y visión normal PASS; dos
 // colores con poco contraste sobre blanco, por eso van con su nombre al lado y la tabla por día). El color
 // sigue al código de la banda en el catálogo, no al puesto.
-const COLOR_BANDAS = ["#257de0", "#00b894", "#6a4ce2", "#ee7fac"];
+// Los cuatro tonos profundos (validados 18 dic 2026: todo PASS, contraste ≥ 3:1; sobre blanco, más aún).
+const COLOR_BANDAS = ["#1f6fd1", "#00876c", "#6a4ce2", "#c2457a"];
 const SIN = "—";             // persona sin banda ese día (casi siempre venta local)
 
 const num = (n, d = 2) => (n == null || !Number.isFinite(n) ? "—" : Number(n).toLocaleString("es-GT", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -51,7 +60,7 @@ const hoyGT = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/
 const titulo = s => String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase().replace(/(^|\s)\p{L}/gu, c => c.toUpperCase());
 const sinTildes = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const rangoTxt = dias => (dias.length ? (dias.length === 1 ? etiqueta(dias[0]) : `${corta(dias[0])} – ${corta(dias[dias.length - 1])}`) : "—");
-const colorLbh = v => (v == null ? "text-stone-400" : r2(v) < META_LBH ? "text-red-700" : "text-emerald-700");
+const colorLbh = v => (v == null ? "text-stone-500" : r2(v) < META_LBH ? "text-red-700" : "text-emerald-700");
 
 function agrupar(filas, llave) {
   const m = new Map();
@@ -94,10 +103,10 @@ function tendencia(vals) {
 /** Cambio de A a B con flecha: verde si mejora, rojo si empeora, gris si se mantuvo (±3 %). */
 function Cambio({ a, b, inverso = false, chico = false, neutro = false }) {
   const c = cambio(a, b);
-  if (c == null) return <span className="text-stone-400">—</span>;
+  if (c == null) return <span className="text-stone-500">—</span>;
   const igual = Math.abs(c) < UMBRAL;
   const bueno = inverso ? c < 0 : c > 0;
-  const cls = igual || neutro ? "text-stone-500" : bueno ? "text-emerald-700" : "text-red-700";
+  const cls = igual || neutro ? "text-stone-600" : bueno ? "text-emerald-700" : "text-red-700";
   return (
     <span className={`${cls} ${chico ? "text-xs" : "text-sm"} font-semibold tabular-nums whitespace-nowrap`}>
       {igual ? "●" : c > 0 ? "▲" : "▼"} {pct(c)}
@@ -108,10 +117,10 @@ function Cambio({ a, b, inverso = false, chico = false, neutro = false }) {
 function Tarjeta({ t, v, u, a, b, d = 2, principal = false, inverso = false, neutro = false, ayuda }) {
   const fmt = x => num(x, d);
   return (
-    <div title={ayuda} className={`rounded-xl px-3 py-2 shadow-sm min-w-[9.5rem] flex-1 ${principal ? "text-white" : "bg-white"}`} style={principal ? { background: TOTAL } : undefined}>
-      <div className={`text-[10px] uppercase tracking-wider font-semibold ${principal ? "text-slate-300" : "text-stone-500"}`}>{t}</div>
-      <div className="text-2xl font-extrabold tabular-nums leading-tight">{fmt(v)}{u && <span className={`ml-1 text-xs font-semibold ${principal ? "text-slate-300" : "text-stone-400"}`}>{u}</span>}</div>
-      <div className={`mt-0.5 flex items-center gap-2 text-xs tabular-nums ${principal ? "text-slate-200" : "text-stone-500"}`}>
+    <div title={ayuda} className={`rounded-xl px-3 py-2 shadow-sm min-w-[9.5rem] flex-1 ${principal ? "" : "bg-[#a7f3d0]/55 text-stone-900"}`} style={principal ? { background: VERDE, color: MENTA } : undefined}>
+      <div className={`text-[10px] uppercase tracking-wider font-semibold ${principal ? "text-white/80" : "text-stone-600"}`}>{t}</div>
+      <div className="text-2xl font-extrabold tabular-nums leading-tight" style={principal ? { color: AMARILLO } : undefined}>{fmt(v)}{u && <span className={`ml-1 text-xs font-semibold ${principal ? "text-white/80" : "text-stone-500"}`}>{u}</span>}</div>
+      <div className={`mt-0.5 flex items-center gap-2 text-xs tabular-nums ${principal ? "text-white" : "text-stone-600"}`}>
         <span>{fmt(a)} → {fmt(b)}</span>
         {principal
           ? <span className="font-bold">{(() => { const c = cambio(a, b); return c == null ? "" : `${Math.abs(c) < UMBRAL ? "●" : c > 0 ? "▲" : "▼"} ${pct(c)}`; })()}</span>
@@ -123,11 +132,11 @@ function Tarjeta({ t, v, u, a, b, d = 2, principal = false, inverso = false, neu
 
 function Seccion({ t, sub, derecha, children }) {
   return (
-    <section className="bg-white rounded-xl shadow-sm p-4">
+    <section className="bg-white rounded-xl ring-2 ring-[#00c853] shadow-[0_0_14px_2px_rgba(0,200,83,0.5)] p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
         <div>
           <h3 className="text-sm font-bold text-stone-800">{t}</h3>
-          {sub && <p className="text-xs text-stone-500">{sub}</p>}
+          {sub && <p className="text-xs text-stone-600">{sub}</p>}
         </div>
         {derecha}
       </div>
@@ -138,10 +147,10 @@ function Seccion({ t, sub, derecha, children }) {
 
 function Segmentos({ opciones, valor, onCambio, etiqueta: aria }) {
   return (
-    <div className="inline-flex flex-wrap rounded-lg border border-stone-300 bg-white p-0.5 text-sm" role="group" aria-label={aria}>
+    <div className="inline-flex flex-wrap rounded-lg border border-[#065f46]/25 p-0.5 text-sm" role="group" aria-label={aria}>
       {opciones.map(([v, t, color]) => (
         <button key={v} onClick={() => onCambio(v)} aria-pressed={valor === v}
-          className={`px-2.5 py-1 rounded-md font-semibold transition inline-flex items-center gap-1.5 ${valor === v ? "bg-amber-600 text-white" : "text-stone-600 hover:bg-stone-100"}`}>
+          className={`px-2.5 py-1 rounded-md font-semibold transition inline-flex items-center gap-1.5 ${valor === v ? "bg-[#065f46] text-white" : "text-stone-900/85 hover:bg-[#065f46]/10"}`}>
           {color && <span className="w-2 h-2 rounded-full" style={{ background: color }} />}{t}
         </button>
       ))}
@@ -202,7 +211,7 @@ function Grafica({ dias, series, formato = num, meta = null, alto = 190, tipo = 
   const vals = series.flatMap(s => dias.map(d => s.valores[d])).filter(v => v != null && Number.isFinite(v));
   const extra = [...(meta != null ? [meta] : []), ...(tend ? [tend.desde, tend.hasta] : [])];
   if (!vals.length) {
-    return <div ref={ref} className="h-24 flex items-center justify-center text-sm text-stone-400">Sin datos con este filtro</div>;
+    return <div ref={ref} className="h-24 flex items-center justify-center text-sm text-stone-500">Sin datos con este filtro</div>;
   }
   const maxV = Math.max(...vals, ...extra), minV = Math.min(...vals, ...extra);
   const base = tipo === "barra" ? 0 : Math.max(0, minV - (maxV - minV) * 0.25);
@@ -266,28 +275,28 @@ function Grafica({ dias, series, formato = num, meta = null, alto = 190, tipo = 
           )}
           {ticks.map(t => (
             <g key={t}>
-              <line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="#e7e5e4" />
-              <text x={padL - 6} y={y(t) + 3} textAnchor="end" fontSize="10" fill="#78716c">{formato(t, t >= 100 ? 0 : 1)}</text>
+              <line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="#e5e7eb" />
+              <text x={padL - 6} y={y(t) + 3} textAnchor="end" fontSize="10" fill="#57534e">{formato(t, t >= 100 ? 0 : 1)}</text>
             </g>
           ))}
           {xCorte != null && (
             <g>
-              <line x1={xCorte} x2={xCorte} y1={padT - 12} y2={H - padB} stroke="#a8a29e" strokeDasharray="3 3" />
+              <line x1={xCorte} x2={xCorte} y1={padT - 12} y2={H - padB} stroke="#9ca3af" strokeDasharray="3 3" />
               {periodos && <>
-                <text x={xCorte - 6} y={padT - 6} textAnchor="end" fontSize="10" fill="#78716c">{periodos[0]}</text>
-                <text x={xCorte + 6} y={padT - 6} fontSize="10" fill="#78716c">{periodos[1]}</text>
+                <text x={xCorte - 6} y={padT - 6} textAnchor="end" fontSize="10" fill="#57534e">{periodos[0]}</text>
+                <text x={xCorte + 6} y={padT - 6} fontSize="10" fill="#57534e">{periodos[1]}</text>
               </>}
             </g>
           )}
           {dias.map((d, i) => (i % cadaX === 0 || i === n - 1) && (
-            <text key={d} x={cx(i)} y={H - 8} textAnchor="middle" fontSize="10" fill={d === seleccionado ? "#92400e" : "#78716c"} fontWeight={d === seleccionado ? 700 : 400}>
+            <text key={d} x={cx(i)} y={H - 8} textAnchor="middle" fontSize="10" fill={d === seleccionado ? TINTA : "#57534e"} fontWeight={d === seleccionado ? 700 : 400}>
               {paso >= 62 ? etiqueta(d) : paso >= 36 ? `${diaSemana(d)} ${corta(d).slice(0, 2)}` : corta(d).slice(0, 2)}
             </text>
           ))}
           {meta != null && meta >= lo && meta <= hi && (
             <g>
-              <line x1={padL} x2={W - padR} y1={y(meta)} y2={y(meta)} stroke="#a8a29e" strokeDasharray="5 4" strokeWidth="1.5" />
-              <text x={W - padR + 4} y={y(meta) + 3} fontSize="10" fill="#78716c">meta {num(meta, 0)}</text>
+              <line x1={padL} x2={W - padR} y1={y(meta)} y2={y(meta)} stroke="#9ca3af" strokeDasharray="5 4" strokeWidth="1.5" />
+              <text x={W - padR + 4} y={y(meta) + 3} fontSize="10" fill="#57534e">meta {num(meta, 0)}</text>
             </g>
           )}
           {tipo === "barra" && series.map(s => dias.map((d, i) => {
@@ -298,29 +307,29 @@ function Grafica({ dias, series, formato = num, meta = null, alto = 190, tipo = 
           }))}
           {tend && (
             <g>
-              <line x1={cx(tend.i0)} x2={cx(tend.i1)} y1={y(tend.desde)} y2={y(tend.hasta)} stroke="#78716c" strokeWidth="1.5" strokeDasharray="6 4" />
-              <line x1={cx(tend.i1)} x2={W - padR + 2} y1={y(tend.hasta)} y2={y(tend.hasta)} stroke="#78716c" strokeWidth="1" strokeDasharray="2 3" />
-              <text x={W - padR + 5} y={yTend + 3} fontSize="10" fill="#78716c">tendencia</text>
+              <line x1={cx(tend.i0)} x2={cx(tend.i1)} y1={y(tend.desde)} y2={y(tend.hasta)} stroke="#d97706" strokeWidth="2.5" strokeDasharray="8 4" strokeLinecap="round" />
+              <line x1={cx(tend.i1)} x2={W - padR + 2} y1={y(tend.hasta)} y2={y(tend.hasta)} stroke="#d97706" strokeWidth="1.5" strokeDasharray="2 3" />
+              <text x={W - padR + 5} y={yTend + 3} fontSize="10" fontWeight="700" fill="#92400e">tendencia</text>
             </g>
           )}
           {tipo === "linea" && series.map(s => (
             <g key={s.key}>
               <path d={tramos(s)} fill="none" stroke={s.color} strokeWidth={s.grueso ? 2.5 : 2} strokeDasharray={s.punteada ? "5 4" : undefined} strokeLinejoin="round" strokeLinecap="round" />
               {dias.map((d, i) => s.valores[d] != null && (
-                <circle key={d} cx={cx(i)} cy={y(s.valores[d])} r={h === i ? 5 : 3.5} fill={s.color} stroke="#fff" strokeWidth="2" />
+                <circle key={d} cx={cx(i)} cy={y(s.valores[d])} r={h === i ? 5 : 3.5} fill={s.color} stroke={FONDO} strokeWidth="2" />
               ))}
             </g>
           ))}
           {finales.map(({ s, i, y: yy }) => (
             <g key={s.key}>
-              <polyline points={`${cx(i) + 7},${y(s.valores[dias[i]])} ${W - padR + 2},${yy}`} fill="none" stroke="#d6d3d1" strokeWidth="1" strokeDasharray="2 2" />
+              <polyline points={`${cx(i) + 7},${y(s.valores[dias[i]])} ${W - padR + 2},${yy}`} fill="none" stroke="#d1d5db" strokeWidth="1" strokeDasharray="2 2" />
               <line x1={W - padR + 3} x2={W - padR + 11} y1={yy} y2={yy} stroke={s.color} strokeWidth="2.5" strokeLinecap="round" />
               <text x={W - padR + 15} y={yy + 3.5} fontSize="11" fill="#44403c">{s.corto ?? s.nombre}</text>
             </g>
           ))}
           {etiquetas.map(({ s: x, i, ly, v, d }) => (
             <text key={`e${x.key}${d}`} x={cx(i)} y={ly} textAnchor="middle" fontSize={letra} fontWeight="600"
-              fill={multi ? oscuro(x.color) : "#44403c"} stroke="#fff" strokeWidth="3" paintOrder="stroke" className="tabular-nums">
+              fill={multi ? oscuro(x.color) : "#44403c"} stroke={FONDO} strokeWidth="3" paintOrder="stroke" className="tabular-nums">
               {formato(v)}
             </text>
           ))}
@@ -353,13 +362,13 @@ function DetallePersona({ p, ctx, onCerrar }) {
 
   return (
     <div className="fixed inset-0 z-[70] flex justify-end bg-black/30" onClick={e => { if (e.target === e.currentTarget) onCerrar(); }}>
-      <div className="w-full max-w-3xl h-full overflow-y-auto bg-stone-50 shadow-2xl" role="dialog" aria-label={`Estadística de ${p.Nombre}`}>
-        <div className="sticky top-0 z-20 bg-white border-b px-5 py-3 flex items-start justify-between gap-3">
+      <div className="w-full max-w-3xl h-full overflow-y-auto bg-white shadow-2xl" role="dialog" aria-label={`Estadística de ${p.Nombre}`}>
+        <div className="sticky top-0 z-20 bg-[#d1fae5] border-b-4 border-[#fde047] px-5 py-3 flex items-start justify-between gap-3">
           <div>
             <div className="text-lg font-black text-stone-900 leading-tight">{p.Nombre}</div>
-            <div className="text-xs text-stone-500">{p.Codigo} · {nombreBanda(banda)}{p.Posicion != null ? ` · posición ${p.Posicion}` : ""} · {destinos[destino].titulo}{producto !== "*" ? ` · ${producto}` : ""}</div>
+            <div className="text-xs text-stone-900/60">{p.Codigo} · {nombreBanda(banda)}{p.Posicion != null ? ` · posición ${p.Posicion}` : ""} · {destinos[destino].titulo}{producto !== "*" ? ` · ${producto}` : ""}</div>
           </div>
-          <button onClick={onCerrar} aria-label="Cerrar" className="text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-lg p-2 text-xl leading-none">&times;</button>
+          <button onClick={onCerrar} aria-label="Cerrar" className="text-stone-900/60 hover:text-stone-900 hover:bg-[#065f46]/10 rounded-lg p-2 text-xl leading-none">&times;</button>
         </div>
         <div className="p-5 space-y-4">
           <div className="flex flex-wrap gap-2">
@@ -372,8 +381,8 @@ function DetallePersona({ p, ctx, onCerrar }) {
             {[
               ["Libras", `${ent(t.Libras)} lb`], ["Bandejas", ent(t.Bandejas)],
             ].map(([k, v]) => (
-              <div key={k} className="bg-white rounded-lg px-3 py-2 shadow-sm">
-                <div className="text-[10px] uppercase tracking-wider text-stone-500 font-semibold">{k}</div>
+              <div key={k} className="bg-[#a7f3d0]/40 rounded-lg px-3 py-2">
+                <div className="text-[10px] uppercase tracking-wider text-stone-600 font-semibold">{k}</div>
                 <div className="font-bold text-stone-800 tabular-nums">{v}</div>
               </div>
             ))}
@@ -443,7 +452,7 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
   const bandaDe = useCallback(r => puesto.get(`${r.f}|${r.d}|${r.c}`)?.m ?? SIN, [puesto]);
   const mesas = datos?.mesas ?? [];
   const nombreBanda = useCallback(c => (c === SIN ? "Sin banda" : titulo(mesas.find(m => m.Codigo === c)?.Nombre ?? c)), [mesas]);
-  const colorBanda = useCallback(c => { const i = mesas.findIndex(m => m.Codigo === c); return COLOR_BANDAS[i] ?? "#a8a29e"; }, [mesas]);
+  const colorBanda = useCallback(c => { const i = mesas.findIndex(m => m.Codigo === c); return COLOR_BANDAS[i] ?? "#9ca3af"; }, [mesas]);
 
   const deDestino = useMemo(() => filas.filter(r => r.d === destino), [filas, destino]);
   const dias = useMemo(() => [...new Set(deDestino.map(r => r.f))].sort(), [deDestino]);
@@ -549,24 +558,24 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
        ...productos.map(p => ({ key: p.nombre, nombre: p.nombre, color: p.color, valores: p.porDia }))];
 
   return (
-    <div className="fixed inset-0 z-[60] bg-stone-100 overflow-y-auto" role="dialog" aria-label="Análisis histórico de Empanizado">
-      <div className="sticky top-0 z-30 bg-white border-b shadow-sm">
+    <div className="fixed inset-0 z-[60] bg-white overflow-y-auto" role="dialog" aria-label="Análisis histórico de Empanizado">
+      <div className="sticky top-0 z-30 bg-[#d1fae5] border-b-4 border-[#fde047] shadow-sm">
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
           <div className="mr-auto">
-            <h2 className="text-xl font-black text-stone-900 leading-tight">Análisis histórico · Empanizado</h2>
-            <p className="text-xs text-stone-500">Días cerrados (hasta ayer). El día en curso está en Producción por persona.</p>
+            <h2 className="text-xl font-black text-stone-900 leading-tight">Análisis histórico · <span className="text-[#065f46]">Empanizado</span></h2>
+            <p className="text-xs text-stone-900/60">Días cerrados (hasta ayer). El día en curso está en Producción por persona.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-stone-600">Del</span>
-            <input type="date" value={desde} max={hasta} onChange={e => e.target.value && setDesde(e.target.value)} className="border border-stone-300 rounded-lg px-2 py-1.5" />
-            <span className="text-stone-600">al</span>
-            <input type="date" value={hasta} max={ayer} onChange={e => e.target.value && setHasta(e.target.value)} className="border border-stone-300 rounded-lg px-2 py-1.5" />
+            <span className="text-stone-900/80">Del</span>
+            <input type="date" value={desde} max={hasta} onChange={e => e.target.value && setDesde(e.target.value)} className="border border-[#065f46]/25 rounded-lg px-2 py-1.5 bg-white text-stone-900" />
+            <span className="text-stone-900/80">al</span>
+            <input type="date" value={hasta} max={ayer} onChange={e => e.target.value && setHasta(e.target.value)} className="border border-[#065f46]/25 rounded-lg px-2 py-1.5 bg-white text-stone-900" />
             {[[13, "2 semanas"], [27, "4 semanas"]].map(([n, t]) => (
               <button key={n} onClick={() => { setHasta(ayer); setDesde(sumarDias(ayer, -n)); }}
-                className={`px-2.5 py-1.5 rounded-lg border text-sm font-semibold ${hasta === ayer && desde === sumarDias(ayer, -n) ? "bg-stone-800 border-stone-800 text-white" : "border-stone-300 text-stone-700 hover:bg-stone-100"}`}>{t}</button>
+                className={`px-2.5 py-1.5 rounded-lg border text-sm font-semibold ${hasta === ayer && desde === sumarDias(ayer, -n) ? "bg-[#065f46] border-[#065f46] text-white" : "border-[#065f46]/30 text-stone-900 hover:bg-[#065f46]/10"}`}>{t}</button>
             ))}
           </div>
-          <button onClick={onCerrar} aria-label="Cerrar" className="text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-lg p-2 text-2xl leading-none">&times;</button>
+          <button onClick={onCerrar} aria-label="Cerrar" className="text-stone-900/60 hover:text-stone-900 hover:bg-[#065f46]/10 rounded-lg p-2 text-2xl leading-none">&times;</button>
         </div>
         <div className="max-w-7xl mx-auto px-4 pb-3 flex flex-wrap items-center gap-2">
           <Segmentos etiqueta="Destino" valor={destino} onCambio={v => { setDestino(v); setDia(null); }}
@@ -576,26 +585,26 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
           {productosHay.length > 1 && <Segmentos etiqueta="Producto" valor={producto} onCambio={setProducto}
             opciones={[["*", "Todos"], ...productosHay.map((p, i) => [p, p, colorProducto(p, i)])]} />}
           {dia && (
-            <button onClick={() => setDia(null)} className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-sm font-semibold hover:bg-amber-200">
+            <button onClick={() => setDia(null)} className="px-2.5 py-1 rounded-lg bg-[#fde047] text-stone-900 ring-1 ring-[#065f46]/30 text-sm font-semibold hover:bg-[#facc15]">
               Personas del {etiqueta(dia)} ✕
             </button>
           )}
-          {cargando && <span className="text-xs text-stone-500">Cargando…</span>}
+          {cargando && <span className="text-xs text-stone-900/60">Cargando…</span>}
         </div>
       </div>
 
       <div className="max-w-7xl mx-auto px-4 py-4 space-y-4">
         {error && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error} <button onClick={cargar} className="underline ml-2">Reintentar</button></div>}
         {datos?.pendientes > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">Faltan {datos.pendientes} días por calcular; vuelva a cargar en un momento para verlos.</div>}
-        {!datos && !error && <div className="py-24 text-center text-stone-400">Cargando…</div>}
-        {datos && !sel.length && <div className="py-24 text-center text-stone-400">Sin bandejas pesadas en esas fechas{filtroTxt ? ` para ${filtroTxt}` : ""}.</div>}
+        {!datos && !error && <div className="py-24 text-center text-stone-900/60">Cargando…</div>}
+        {datos && !sel.length && <div className="py-24 text-center text-stone-900/60">Sin bandejas pesadas en esas fechas{filtroTxt ? ` para ${filtroTxt}` : ""}.</div>}
 
         {datos && sel.length > 0 && <>
           <div className="flex flex-wrap gap-2">
             <Tarjeta t="Lb/hora ponderada" v={tot.LbHora} a={A.LbHora} b={B.LbHora} principal ayuda="Libras válidas ÷ horas de todas las personas: el ritmo del área" />
             <Tarjeta t="Libras por día" v={tot.LibrasDia} d={0} u="lb" a={A.LibrasDia} b={B.LibrasDia} />
           </div>
-          <div className="text-xs text-stone-500 -mt-2">
+          <div className="text-xs text-stone-900/70 -mt-2">
             {ent(tot.Libras)} lb y {ent(tot.Bandejas)} bandejas en {tot.Dias} días trabajados · {nombres[0].toLowerCase()}: {periodos[0]} · {nombres[1].toLowerCase()}: {periodos[1]}{filtroTxt ? ` · ${filtroTxt}` : ""}
           </div>
 
@@ -638,38 +647,38 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
             derecha={
               <div className="relative w-72">
                 <input value={buscar} onChange={e => setBuscar(e.target.value)} placeholder="Buscar nombre, código o banda" aria-label="Buscar persona"
-                  className="w-full rounded-lg border border-stone-300 pl-3 pr-8 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-300" />
-                {buscar && <button onClick={() => setBuscar("")} aria-label="Limpiar" className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded text-stone-400 hover:bg-stone-100">✕</button>}
+                  className="w-full rounded-lg border border-[#a7f3d0] pl-3 pr-8 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#065f46]/30 bg-white" />
+                {buscar && <button onClick={() => setBuscar("")} aria-label="Limpiar" className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded text-stone-500 hover:bg-stone-100">✕</button>}
               </div>
             }>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead><tr className="text-xs text-stone-500 uppercase tracking-wider border-b">
+                <thead><tr className="text-xs text-stone-600 uppercase tracking-wider border-b">
                   <th className="text-right py-2 pr-2 w-10">#</th>
                   {COLUMNAS.filter(([c]) => !dia || !["LbHoraA", "LbHoraB"].includes(c)).map(([c, t, al]) => (
                     <th key={c} className={`py-2 px-2 ${al === "right" ? "text-right" : "text-left"}`}>
-                      <button onClick={() => ordenar(c)} className={`uppercase tracking-wider hover:text-stone-800 ${orden.col === c ? "text-amber-700 font-bold" : ""}`}>
+                      <button onClick={() => ordenar(c)} className={`uppercase tracking-wider hover:text-stone-800 ${orden.col === c ? "text-[#065f46] font-black" : ""}`}>
                         {c === "LbHoraA" ? nombres[0] : c === "LbHoraB" ? nombres[1] : t}{orden.col === c ? (orden.dir > 0 ? " ↑" : " ↓") : ""}
                       </button>
                     </th>
                   ))}
                 </tr></thead>
-                <tbody className="divide-y divide-stone-100">
+                <tbody className="divide-y divide-[#d1fae5]">
                   {visibles.map((p, i) => (
-                    <tr key={p.Codigo} onClick={() => setPersona(p)} className="cursor-pointer hover:bg-amber-50">
-                      <td className="text-right pr-2 text-stone-400 tabular-nums">{i + 1}</td>
+                    <tr key={p.Codigo} onClick={() => setPersona(p)} className="cursor-pointer hover:bg-[#a7f3d0]/30">
+                      <td className="text-right pr-2 text-stone-500 tabular-nums">{i + 1}</td>
                       <td className="px-2 py-1.5">
-                        <span className="font-semibold text-amber-800 underline decoration-amber-300 underline-offset-2" title={p.Codigo}>{p.Nombre}</span>
+                        <span className="font-semibold text-stone-900 underline decoration-[#065f46]/40 underline-offset-2" title={p.Codigo}>{p.Nombre}</span>
                       </td>
                       <td className="px-2 whitespace-nowrap">
                         {p.Banda !== SIN && <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: colorBanda(p.Banda) }} />}
-                        {nombreBanda(p.Banda)}{p.Posicion != null ? <span className="text-stone-400"> · {p.Posicion}</span> : ""}
+                        {nombreBanda(p.Banda)}{p.Posicion != null ? <span className="text-stone-500"> · {p.Posicion}</span> : ""}
                       </td>
                       <td className="px-2 text-right tabular-nums">{p.Dias}</td>
                       <td className="px-2 text-right tabular-nums">{ent(p.Bandejas)}</td>
                       <td className="px-2 text-right tabular-nums">{ent(p.Libras)}</td>
                       <td className="px-2 text-right tabular-nums">{ent(p.LibrasDia)}</td>
-                      <td className={`px-2 text-right tabular-nums font-bold ${p.Confiable ? colorLbh(p.LbHora) : "text-stone-400"}`}
+                      <td className={`px-2 text-right tabular-nums font-bold ${p.Confiable ? colorLbh(p.LbHora) : "text-stone-500"}`}
                         title={p.Confiable ? undefined : `Solo ${p.Dias} día${p.Dias !== 1 ? "s" : ""}: poco confiable`}>{num(p.LbHora)}</td>
                       {!dia && <>
                         <td className="px-2 text-right tabular-nums text-stone-600">{num(p.LbHoraA)}</td>
@@ -677,7 +686,7 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
                       </>}
                     </tr>
                   ))}
-                  {!visibles.length && <tr><td colSpan={10} className="py-6 text-center text-stone-400">Nadie coincide con «{buscar}».</td></tr>}
+                  {!visibles.length && <tr><td colSpan={10} className="py-6 text-center text-stone-500">Nadie coincide con «{buscar}».</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -693,12 +702,12 @@ export default function HistoricoEmpanizadoModal({ pedir, destinos, colorProduct
 function TablaGrupos({ filas, onElegir, extra }) {
   return (
     <table className="w-full text-sm">
-      <thead><tr className="text-xs text-stone-500 uppercase tracking-wider border-b">
+      <thead><tr className="text-xs text-stone-600 uppercase tracking-wider border-b">
         <th className="text-left py-1.5"></th><th className="text-right pl-2">{extra[0]}</th><th className="text-right pl-2">Libras</th><th className="text-right pl-2">Lb/h</th>
       </tr></thead>
-      <tbody className="divide-y divide-stone-100">
+      <tbody className="divide-y divide-[#d1fae5]">
         {filas.map(x => (
-          <tr key={x.k} onClick={() => onElegir(x.k)} className={`cursor-pointer ${x.activo ? "bg-amber-100" : "hover:bg-amber-50"}`}>
+          <tr key={x.k} onClick={() => onElegir(x.k)} className={`cursor-pointer ${x.activo ? "bg-[#a7f3d0]/70 font-semibold" : "hover:bg-[#a7f3d0]/30"}`}>
             <td className="py-1.5 font-medium leading-tight">
               {x.color && <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: x.color }} />}{x.nombre}
             </td>
@@ -707,7 +716,7 @@ function TablaGrupos({ filas, onElegir, extra }) {
             <td className={`text-right tabular-nums font-semibold pl-2 ${colorLbh(x.t.LbHora)}`}>{num(x.t.LbHora)}</td>
           </tr>
         ))}
-        {!filas.length && <tr><td colSpan={4} className="py-3 text-stone-400">Sin datos</td></tr>}
+        {!filas.length && <tr><td colSpan={4} className="py-3 text-stone-500">Sin datos</td></tr>}
       </tbody>
     </table>
   );
