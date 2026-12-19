@@ -79,10 +79,14 @@ export default function EmpanizadoPage() {
   ].filter(Boolean);
   const [tab, setTab] = useState(pestanas[0]?.[0]);
   const [cuentaAbiertos, setCuentaAbiertos] = useState(null);
+  // Análisis histórico (17 dic 2026): a la par de las pestañas (usuario, 18 dic: "se vería mejor a la
+  // izquierda"), no escondido junto al Excel de Producción por persona.
+  const [verHistorico, setVerHistorico] = useState(false);
 
   return (
     <div>
-      <div className="flex flex-wrap gap-1 bg-gray-200 rounded-lg p-1 mb-5 w-fit">
+      <div className="flex flex-wrap items-center gap-3 mb-5">
+      <div className="flex flex-wrap gap-1 bg-gray-200 rounded-lg p-1 w-fit">
         {pestanas.map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)}
             className={`px-4 py-1.5 rounded-md text-sm font-medium transition ${tab === k ? "bg-white shadow text-amber-700" : "text-gray-600 hover:text-gray-800"}`}>
@@ -90,6 +94,14 @@ export default function EmpanizadoPage() {
           </button>
         ))}
       </div>
+      {puedeReporte && (
+        <button onClick={() => setVerHistorico(true)} title="Tendencias de las últimas semanas: ritmo, libras, bandas, productos, destinos y cada persona"
+          className="px-4 py-2 rounded-lg bg-stone-800 text-white text-sm font-semibold hover:bg-stone-900">Análisis histórico</button>
+      )}
+      </div>
+      {verHistorico && (
+        <HistoricoEmpanizadoModal pedir={pedir} destinos={DESTINOS_REPORTE} colorProducto={colorProducto} onCerrar={() => setVerHistorico(false)} />
+      )}
       {tab === "piso" && <AlPiso onTomado={() => setTab("abiertos")} />}
       {tab === "abiertos" && <Lotes estado="Abierto" onCuenta={setCuentaAbiertos} />}
       {tab === "cerrados" && <Lotes estado="Cerrado" />}
@@ -610,8 +622,6 @@ function Produccion() {
   const [verRanking, setVerRanking] = useState(false);
   // Análisis del día (2 dic 2026): libras = personas × horas × ritmo contra el día anterior trabajado.
   const [verAnalisis, setVerAnalisis] = useState(false);
-  // Análisis histórico (17 dic 2026): 2 semanas por fecha, banda, producto, destino y persona.
-  const [verHistorico, setVerHistorico] = useState(false);
   // "Ver por producto": despliega el ritmo (Lb/hora) de cada producto en tarjetas, gráfica y tabla.
   const [porProducto, setPorProducto] = useState(false);
   // Exportación y venta local por separado (usuario, 27 nov 2026): son trabajos y pagos distintos. Todo
@@ -730,10 +740,8 @@ function Produccion() {
         <span className="text-gray-600">al</span>
         <input type="date" value={hasta} onChange={e => setHasta(e.target.value)} className="border border-gray-300 rounded-lg px-2 py-1.5" />
         <button onClick={cargar} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200">Actualizar</button>
-        <button onClick={() => setVerHistorico(true)} title="Tendencias de las últimas semanas: ritmo, libras, bandas, productos, destinos y cada persona"
-          className="ml-auto px-4 py-1.5 rounded-lg bg-stone-800 text-white font-semibold hover:bg-stone-900">Análisis histórico</button>
         <button disabled={!filas.length} onClick={() => exportarProduccionEmpanizado(porPersona, filas, desde, hasta, titulo, productos)}
-          className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-40">Excel</button>
+          className="ml-auto px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-40">Excel</button>
       </div>
       <Aviso>{error}</Aviso>
       {/* El ritmo del día (Lb/hora ponderada) es el hilo de todo el reporte: tarjeta principal, línea
@@ -834,9 +842,6 @@ function Produccion() {
       </div>
       {verAnalisis && desde === hasta && datos && (
         <AnalisisDiaEmpanizadoModal fecha={desde} datos={datos} destino={destino} marca={titulo} pedir={pedir} productoDe={productoDe} onCerrar={() => setVerAnalisis(false)} />
-      )}
-      {verHistorico && (
-        <HistoricoEmpanizadoModal pedir={pedir} destinos={DESTINOS_REPORTE} colorProducto={colorProducto} onCerrar={() => setVerHistorico(false)} />
       )}
       {verRanking && (
         <RankingEmpanizadoModal lista={ranking} desde={desde} hasta={hasta} marca={titulo} onCerrar={() => setVerRanking(false)}
