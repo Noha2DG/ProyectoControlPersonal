@@ -814,7 +814,7 @@ function Produccion() {
               ))}
               <th className="px-3 py-3 text-right">{productos.length ? "Libras total" : "Libras"}</th>
               <th className="px-3 py-3 text-right" title="Libra válida ÷ horas: desde su entrada al área del día hasta cada bandeja, sin cafetería ni permisos (mismo cálculo que destajo). Rojo: menos de 4; verde: 4 o más.">Lb/hora</th>
-              <th className="px-3 py-3 text-center" title="Meta del día: Coco 112 bandejas, Plano 68 (si hizo de los dos, suma la parte de cada uno). Verde con flecha: llegó y puede retirarse.">Meta</th>
+              <th className="px-3 py-3 text-center" title="Meta de Lb/hora por persona: Coco 8, Plano 7 (si hizo de los dos, cada uno pesa por sus libras). Verde: llegó a la meta.">Meta</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -1186,22 +1186,23 @@ const sinTildes = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").
 // YA REDONDEADO a 2 decimales: 3.998 se ve "4.00" y debe salir verde.
 const META_LBH = 4;
 
-// Meta del día en bandejas (usuario, 2 dic 2026): Coco 112, Plano 68. Quien llega puede retirarse.
-// Si hizo de los dos, cuenta la fracción de cada uno (60 coco + 30 plano = 0.54 + 0.44 = 98 %). En un
-// rango de varios días la meta se multiplica por los días trabajados. Otros productos no tienen meta.
-const META_BANDEJAS = { Coco: 112, Plano: 68 };
+// Meta en Lb/hora por persona (usuario, 18 dic 2026; antes era en bandejas del día): Plano 7, Coco 8.
+// Es un ritmo, así que no se multiplica por los días. Si hizo de los dos, cada producto pesa por sus
+// libras: avance = Σ libras × (Lb/hora del producto ÷ su meta) ÷ Σ libras, y la meta de la persona es
+// la que le toca por esa mezcla (Σ libras ÷ Σ libras/meta). Otros productos no tienen meta.
+const META_LBH_PRODUCTO = { Coco: 8, Plano: 7 };
 function avanceMeta(p) {
-  let avance = 0, principal = null;
-  for (const [pr, meta] of Object.entries(META_BANDEJAS)) {
-    const b = p.BandejasPor?.[pr] ?? 0;
-    if (!b) continue;
-    avance += b / meta;
-    if (!principal || b > (p.BandejasPor[principal] ?? 0)) principal = pr;
+  let lb = 0, logro = 0, horasMeta = 0;
+  for (const [pr, meta] of Object.entries(META_LBH_PRODUCTO)) {
+    const l = p.LbPor?.[pr] ?? 0, r = p.LbHoraPor?.[pr];
+    if (!l || r == null) continue;
+    lb += l; logro += l * (r / meta); horasMeta += l / meta;
   }
-  if (!principal) return null;
-  avance /= Math.max(1, p.Dias || 1);
-  const faltan = avance >= 1 ? 0 : Math.ceil((1 - avance) * Math.max(1, p.Dias || 1) * META_BANDEJAS[principal]);
-  return { avance, faltan, principal };
+  if (!lb) return null;
+  const avance = logro / lb, meta = lb / horasMeta;
+  // Redondeado a 2 decimales como se ve la Lb/hora: 7.996 se ve "8.00" y cuenta como meta.
+  const faltan = Math.round(avance * meta * 100) / 100 >= Math.round(meta * 100) / 100 ? 0 : meta * (1 - avance);
+  return { avance, faltan, meta };
 }
 
 function CeldaMeta({ p }) {
@@ -1209,18 +1210,18 @@ function CeldaMeta({ p }) {
   if (!m) return <td className="px-3 py-2 text-center text-gray-300">—</td>;
   const pct = Math.min(100, Math.round(m.avance * 100));
   if (m.faltan === 0) return (
-    <td className="px-3 py-2 text-center" title={`Llegó a la meta (${Math.round(m.avance * 100)} %): puede retirarse`}>
+    <td className="px-3 py-2 text-center" title={`Llegó a la meta de ${m.meta.toFixed(2)} lb/hora (${Math.round(m.avance * 100)} %)`}>
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2 py-0.5 text-xs font-bold whitespace-nowrap">
-        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M14 4h5v16h-5" /><path d="M3 12h11" /><path d="M10 8l4 4-4 4" />
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
         </svg>
         Meta
       </span>
     </td>
   );
   return (
-    <td className="px-3 py-2" title={`${pct} % de la meta; faltan ${m.faltan} bandejas de ${m.principal}`}>
-      <div className="text-[11px] text-stone-500 text-right tabular-nums whitespace-nowrap">faltan {m.faltan}</div>
+    <td className="px-3 py-2" title={`${pct} % de la meta de ${m.meta.toFixed(2)} lb/hora; le faltan ${m.faltan.toFixed(2)} lb/hora`}>
+      <div className="text-[11px] text-stone-500 text-right tabular-nums whitespace-nowrap">faltan {m.faltan.toFixed(2)} lb/h</div>
       <div className="h-1.5 rounded-full bg-stone-200 overflow-hidden"><div className="h-full bg-amber-500" style={{ width: `${pct}%` }} /></div>
     </td>
   );
