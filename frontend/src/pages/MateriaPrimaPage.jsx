@@ -507,13 +507,6 @@ export default function MateriaPrimaPage() {
               Tomar del piso
             </button>
           )}
-          {puedeCrear && (
-            <button onClick={() => setModalLote({ open: true, item: null })}
-              title="Producto fresco: lo que no viene de bodega"
-              className="bg-blue-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-blue-700 transition">
-              + Nuevo Lote
-            </button>
-          )}
         </div>
 
         {loading ? (
