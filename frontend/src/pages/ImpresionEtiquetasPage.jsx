@@ -31,7 +31,7 @@ function cuadreLinea(objetivo, escaneado) {
   return escaneado < objetivo ? "Incompleto" : "Sobrante";
 }
 
-const HIST_COL_DEFAULTS = { correlativo: 110, estatus: 90, impresoPor: 110, fecha: 130, veces: 100, acciones: 110 };
+const HIST_COL_DEFAULTS = { correlativo: 110, estatus: 90, impresoPor: 110, fecha: 130, veces: 100 };
 const HIST_COLS = Object.keys(HIST_COL_DEFAULTS);
 
 // Navega al protocolo oroetiqueta://, que un manejador registrado en Windows traduce al comando de
@@ -266,7 +266,6 @@ function SeleccionDisenoModal({ info, disenos, actual, onElegir, onCancelar }) {
 
 export default function ImpresionEtiquetasPage() {
   const puedeImprimir = usePuede("etiquetado", "imprimir");
-  const puedeEditar = usePuede("etiquetado", "editar");
   const { aviso, mostrarAlerta, pedirConfirmacion, cerrar } = useAviso();
   const [ordenes, setOrdenes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -508,44 +507,6 @@ export default function ImpresionEtiquetasPage() {
     }
   };
 
-  // Anular saca de circulación una etiqueta cuyo master físico nunca va a llegar a bodega (producto
-  // dañado/reprocesado antes de sellar) — sin esto quedaba "Activa" para siempre, contando como
-  // impresa pero sin poder escanearse jamás.
-  const handleAnular = async (etiqueta) => {
-    const motivo = prompt("Motivo de la anulación (ej. producto dañado antes de llegar a bodega):");
-    if (!motivo || !motivo.trim()) return;
-    try {
-      const res = await fetch(`/api/etiqueta-impresa/${etiqueta.EtiquetaId}/anular`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", ...authHeader() },
-        body: JSON.stringify({ Motivo: motivo.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) { await mostrarAlerta("Error: " + data.error); return; }
-      cargarEtiquetas(etiqueta.OrdenId);
-      fetchOrdenes(fecha);
-    } catch (err) {
-      await mostrarAlerta("No se pudo anular: " + err.message);
-    }
-  };
-
-  const handleReactivar = async (etiqueta) => {
-    const confirmado = await pedirConfirmacion(
-      `¿Reactivar ${etiqueta.Correlativo}? Volverá a contar como etiqueta activa y a poder escanearse en bodega.`,
-      { textoConfirmar: "Reactivar" }
-    );
-    if (!confirmado) return;
-    try {
-      const res = await fetch(`/api/etiqueta-impresa/${etiqueta.EtiquetaId}/reactivar`, { method: "PUT", headers: authHeader() });
-      const data = await res.json();
-      if (!res.ok) { await mostrarAlerta("Error: " + data.error); return; }
-      cargarEtiquetas(etiqueta.OrdenId);
-      fetchOrdenes(fecha);
-    } catch (err) {
-      await mostrarAlerta("No se pudo reactivar: " + err.message);
-    }
-  };
-
   const q = busqueda.toLowerCase();
   const capturas = ordenes
     .filter(o => o.Estatus !== "Cancelada")
@@ -699,7 +660,6 @@ export default function ImpresionEtiquetasPage() {
                               <Th width={widthsHist.impresoPor} onResizeStart={startResizeHist("impresoPor")} className="px-2 py-1 text-left">Registrado por</Th>
                               <Th width={widthsHist.fecha} onResizeStart={startResizeHist("fecha")} className="px-2 py-1 text-left">Fecha</Th>
                               <Th width={widthsHist.veces} onResizeStart={startResizeHist("veces")} className="px-2 py-1 text-right">Veces impresa</Th>
-                              <Th width={widthsHist.acciones} onResizeStart={startResizeHist("acciones")} className="px-2 py-1 text-center">Acciones</Th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-200">
@@ -710,18 +670,10 @@ export default function ImpresionEtiquetasPage() {
                                 <td className="px-2 py-1 truncate" title={e.RegistradoPor}>{e.RegistradoPor}</td>
                                 <td className="px-2 py-1">{e.CreadoEn?.slice(0, 16).replace("T", " ")}</td>
                                 <td className="px-2 py-1 text-right">{e.VecesImpresa}</td>
-                                <td className="px-2 py-1 text-center space-x-2">
-                                  {e.Estatus === "Activa" && puedeEditar && (
-                                    <button onClick={() => handleAnular(e)} className="text-red-600 hover:text-red-800 font-medium">Anular</button>
-                                  )}
-                                  {e.Estatus === "Anulada" && puedeEditar && (
-                                    <button onClick={() => handleReactivar(e)} className="text-blue-600 hover:text-blue-800 font-medium">Reactivar</button>
-                                  )}
-                                </td>
                               </tr>
                             ))}
                             {etiquetas.length === 0 && (
-                              <tr><td colSpan={6} className="px-2 py-3 text-center text-gray-400">Sin etiquetas generadas todavía</td></tr>
+                              <tr><td colSpan={5} className="px-2 py-3 text-center text-gray-400">Sin etiquetas generadas todavía</td></tr>
                             )}
                           </tbody>
                         </table>
