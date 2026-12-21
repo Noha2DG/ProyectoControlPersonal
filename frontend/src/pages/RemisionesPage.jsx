@@ -346,6 +346,16 @@ const IconoMaster = (props) => (
   </svg>
 );
 
+// La caja del master con el signo de menos: el mismo ícono de "Quitar masters" en Pallets.
+const IconoQuitarMaster = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
+    <path strokeLinecap="round" strokeLinejoin="round"
+      d="M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" />
+    <circle cx="17.5" cy="16.5" r="4.5" />
+    <path strokeLinecap="round" d="M15.25 16.5h4.5" />
+  </svg>
+);
+
 // ── Panel de armado / consulta de una remisión ────────────────────────────────────────────────────
 // Anular no siempre significa lo mismo. Si fue un error de captura, la carga nunca se movió y vuelve
 // a su polín. Pero cuando el producto salió de verdad y regresó, las cajas casi nunca vuelven a la
@@ -571,6 +581,24 @@ function PanelRemision({ remisionId, onClose, onCambio }) {
     });
   }, []);
 
+  // Contraparte de agregarLineaLocal: al quitar escaneando no se descarga la remisión entera por caja.
+  const quitarLineaLocal = useCallback((detalleId) => {
+    setRemision(prev => {
+      if (!prev) return prev;
+      const lineas = (prev.Lineas ?? []).filter(l => l.RemisionDetalleId !== detalleId);
+      return {
+        ...prev,
+        Lineas: lineas,
+        CantidadMasters: lineas.length,
+        PesoKg: lineas.reduce((acc, l) => acc + l.PesoMasterKG, 0),
+        PesoLb: lineas.reduce((acc, l) => acc + l.PesoMasterLb, 0),
+      };
+    });
+  }, []);
+  // Las líneas al día para el escaneo: dos lecturas seguidas no deben buscar en una lista vieja.
+  const lineasRef = useRef([]);
+  useEffect(() => { lineasRef.current = remision?.Lineas ?? []; }, [remision]);
+
   const borrador = remision?.Estatus === "Borrador";
   const editable = borrador && puedeEditar;
   // Confirmada: se quita caja por caja (nunca un polín entero), dentro del plazo o siendo admin.
@@ -631,6 +659,21 @@ function PanelRemision({ remisionId, onClose, onCambio }) {
     onCambio?.();
     const sufijoLinea = data.Linea != null ? ` en la línea ${data.Linea}` : "";
     return `Polín ${data.PalletCodigo} — ${data.Agregados} master(s) agregados${sufijoLinea}`;
+  };
+
+  // "Quitar masters" escaneando (usuario, 21 dic 2026: como en Pallets). Solo en borrador: el
+  // correlativo se busca entre las líneas de ESTA remisión (mismo criterio que normalizarCorrelativo
+  // del servidor: espacios y mayúsculas) y se quita con la misma ruta que el botón Quitar de la línea.
+  const quitarEscaneando = async (valor) => {
+    const codigo = String(valor ?? "").trim().toUpperCase();
+    const linea = lineasRef.current.find(l => String(l.Correlativo ?? "").toUpperCase() === codigo);
+    if (!linea) throw new Error(`${codigo} no está en esta remisión`);
+    const res = await fetch(`${API}/${remisionId}/detalle/${linea.RemisionDetalleId}`, { method: "DELETE", headers: authHeader() });
+    const data = await leerJSON(res);
+    if (!res.ok) throw new Error(data.error || "No se pudo quitar");
+    lineasRef.current = lineasRef.current.filter(l => l.RemisionDetalleId !== linea.RemisionDetalleId);
+    quitarLineaLocal(linea.RemisionDetalleId);
+    return `${linea.Correlativo} — polín ${linea.PalletCodigo} · regresa a bodega`;
   };
 
   const handleQuitar = async (detalleId, correlativoTexto) => {
@@ -822,6 +865,13 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
                   <span className="font-semibold text-gray-700">{remision?.CantidadMasters ?? 0} master(s)</span>
                   <span className="text-gray-500">{(remision?.PesoKg ?? 0).toFixed(2)} kg</span>
                   <span className="text-gray-500">{(remision?.PesoLb ?? 0).toFixed(2)} lb</span>
+                  {editable && (remision?.CantidadMasters ?? 0) > 0 && (
+                    <button onClick={() => setEscaneando("quitar")}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 active:bg-red-200 transition">
+                      <IconoQuitarMaster className="w-4 h-4" />
+                      Quitar masters
+                    </button>
+                  )}
                   {descalzadas > 0 && (
                     <span className="text-xs font-semibold px-2 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200">
                       {descalzadas} línea(s) con etiqueta de otro cliente
@@ -1058,6 +1108,14 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
           infoLinea={pideLinea ? (n => textoDeLinea(remision?.Lineas, n)) : undefined}
           infoTotal={pideLinea ? `Cargado hasta ahora: ${remision?.CantidadMasters ?? 0} masters · ${(remision?.PesoKg ?? 0).toFixed(2)} kg` : undefined}
           onEscanear={escanearMaster} onCerrar={() => setEscaneando(null)} />
+      )}
+      {escaneando === "quitar" && (
+        <ModalEscaneo titulo="Quitar masters de la remisión" Icono={IconoQuitarMaster} tono="rojo" verbo="quitado"
+          descripcion={`Apunta el lector al QR de cada caja que no se lleven. Sale de ${remision?.Folio ?? "la remisión"} apenas se lee y regresa a bodega.`}
+          placeholder="QR del master (ej. E120)"
+          onEscanear={quitarEscaneando}
+          // Al cerrar sí se recarga: quitar regresa cajas a bodega y pudo cambiar lo recibido por el área.
+          onCerrar={() => { setEscaneando(null); fetchDetalle(); onCambio?.(); }} />
       )}
       {modalAnular && (
         <ModalAnularRemision remision={remision} onConfirmar={handleAnular} onCerrar={() => setModalAnular(false)} />
