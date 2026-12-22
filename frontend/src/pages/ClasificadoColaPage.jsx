@@ -32,7 +32,10 @@ const nombreViene = (v) => VIENE[v] ?? v;
 const claveLote = (l) => (l.LoteId ? `L${l.LoteId}` : `P${l.Lote}|${l.Clase}`);
 
 // Las dos escalas de tallas repiten descripciones (225 y 326 son 31/35): siempre con el código.
-const tallaTxt = (codigo, desc) => (codigo == null ? "" : `${codigo} · ${desc ?? ""}`);
+// En pantalla y reportes va solo la descripción de la talla (usuario, 22 dic 2026). El código queda en
+// tallaConCodigo, para el selector y los title: hay dos escalas con descripciones repetidas.
+const tallaTxt = (codigo, desc) => (codigo == null ? "" : (desc || String(codigo)));
+const tallaConCodigo = (codigo, desc) => (codigo == null ? "" : `${codigo} · ${desc ?? ""}`);
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 const r2 = (n) => Math.round(n * 100) / 100;
 // Lo que el lote tiene al piso más lo que ya se tomó y no ha salido.
@@ -73,7 +76,7 @@ function SelectTalla({ cat, value, onChange, autoFocus, vacio = "— Escoja la t
     <select value={value ?? ""} onChange={e => onChange(e.target.value)} autoFocus={autoFocus}
       className={`${campo} ${!value ? "border-amber-500 bg-amber-50" : ""} ${className}`}>
       {(!value || !obligatoria) && <option value="">{vacio}</option>}
-      {cat.Tallas.map(t => <option key={t.Codigo} value={t.Codigo}>{tallaTxt(t.Codigo, t.Descripcion)}</option>)}
+      {cat.Tallas.map(t => <option key={t.Codigo} value={t.Codigo}>{tallaConCodigo(t.Codigo, t.Descripcion)}</option>)}
     </select>
   );
 }
@@ -289,7 +292,11 @@ const filasPiso = (l) => l.Lineas.flatMap(x => {
 });
 
 // "Al piso" de un lote, como en Destajo: un renglón por termo que llegó, y se toma termo por termo.
-function PisoDelLote({ lote, editable, onTomar, onMandar }) {
+// Días al piso de un termo, contados hasta el día que se está viendo.
+const diasDesde = (ingreso, fecha) => ingreso && fecha
+  ? Math.max(0, Math.round((Date.parse(String(fecha).slice(0, 10)) - Date.parse(String(ingreso).slice(0, 10))) / 86400000)) : 0;
+
+function PisoDelLote({ lote, fecha, editable, onTomar, onMandar }) {
   const filas = useMemo(() => filasPiso(lote), [lote]);
   const unido = lote.Origenes.length > 1;
   return (
@@ -297,7 +304,7 @@ function PisoDelLote({ lote, editable, onTomar, onMandar }) {
       <table className="w-full text-sm table-fixed">
         <colgroup>
           <col className="w-28" />{unido && <col className="w-28" />}<col className="w-36" />
-          <col /><col className="w-24" /><col className="w-24" /><col className="w-48" />
+          <col /><col className="w-32" /><col className="w-24" /><col className="w-48" />
         </colgroup>
         <thead className="bg-gray-50 text-xs text-gray-500">
           <tr>
@@ -312,9 +319,11 @@ function PisoDelLote({ lote, editable, onTomar, onMandar }) {
               <td className="py-1.5 pl-3 truncate font-mono font-bold text-gray-900">
                 {f.Termo ?? <span className="font-sans font-normal italic text-gray-500">sin termo</span>}</td>
               {unido && <td className="font-mono truncate">{f.Lote}</td>}
-              <td className="truncate">{tallaTxt(f.Talla, f.DescripcionTalla)}</td>
+              <td className="truncate" title={tallaConCodigo(f.Talla, f.DescripcionTalla)}>{tallaTxt(f.Talla, f.DescripcionTalla)}</td>
               <td className="truncate text-gray-600">{String(f.VieneDe ?? "").split(" + ").map(nombreViene).join(" + ")}{f.Folio ? ` · ${f.Folio}` : ""}</td>
-              <td className="truncate text-gray-600">{fmtDia(f.FechaIngreso)}</td>
+              {/* La alerta de días va por termo, no por lote (usuario, 22 dic 2026). */}
+              {(() => { const d = diasDesde(f.FechaIngreso, fecha); return (
+                <td className={`truncate ${d >= 2 ? "text-red-600 font-semibold" : "text-gray-600"}`}>{fmtDia(f.FechaIngreso)}{d > 0 ? ` · ${d} d` : ""}</td>); })()}
               <td className="text-right font-semibold">{fmtNum(f.Kg)}</td>
               <td className="text-right pr-3 py-1">
                 {editable && <span className="inline-flex gap-1.5">
@@ -1120,7 +1129,7 @@ export default function ClasificadoColaPage() {
                         </span>
                         {/* Solo la descripción, grande y en verde claro (usuario, 17 dic 2026); el código queda en el title. */}
                         {t.Talla ? <span className="mt-1 inline-block max-w-full rounded-md bg-green-100 px-2 py-0.5 text-base font-bold text-green-900 truncate"
-                            title={tallaTxt(t.Talla, t.DescripcionTalla)}>{t.DescripcionTalla}</span>
+                            title={tallaConCodigo(t.Talla, t.DescripcionTalla)}>{t.DescripcionTalla}</span>
                           : <span className="block text-xs font-semibold text-amber-700">Falta la talla</span>}
                         {estaLleno(t, cat) && <span className="block text-xs font-bold text-amber-700">Termo lleno</span>}
                       </button>
@@ -1184,10 +1193,9 @@ export default function ClasificadoColaPage() {
                     )}
                   </div>
                   <div className="text-sm text-gray-600 min-w-[11rem]">
-                    <p className="font-semibold text-gray-800" title={`Talla de la etiqueta: ${l.TallasEtiqueta.map(t => tallaTxt(t.Codigo, t.Descripcion)).join(", ")}`}>
+                    <p className="font-semibold text-gray-800" title={`Talla de la etiqueta: ${l.TallasEtiqueta.map(t => tallaConCodigo(t.Codigo, t.Descripcion)).join(", ")}`}>
                       {l.TallasEtiqueta.map(t => t.Descripcion).join(", ") || "—"}</p>
-                    <p className="flex flex-wrap gap-1 mt-0.5">{l.VieneDe.map(v => <span key={v} className="px-1.5 py-0.5 rounded text-xs bg-gray-100 text-gray-700">{nombreViene(v)}</span>)}
-                      {l.FechaIngreso && <span className={`text-xs ${l.DiasAlPiso >= 2 ? "text-red-600 font-semibold" : "text-gray-500"}`}>llegó {fmtDia(l.FechaIngreso)}{l.DiasAlPiso > 0 ? ` · ${l.DiasAlPiso} d` : ""}</span>}</p>
+                    <p className="flex flex-wrap gap-1 mt-0.5">{l.VieneDe.map(v => <span key={v} className="px-1.5 py-0.5 rounded text-xs bg-gray-100 text-gray-700">{nombreViene(v)}</span>)}</p>
                   </div>
                   <div className="flex gap-5 text-right">
                     <div><p className="text-xs text-gray-500">Al piso</p><p className="font-semibold">{fmtNum(l.AlPiso)}</p></div>
@@ -1217,7 +1225,7 @@ export default function ClasificadoColaPage() {
                     <span className="font-semibold text-blue-700">Tocar para abrir</span>
                   </button>
                 )}
-                {verPiso && <PisoDelLote lote={l} editable={puedeEditar} onTomar={f => tomarTermo(l, f)} onMandar={f => setModal({ tipo: "mandarPiso", fila: f })} />}
+                {verPiso && <PisoDelLote lote={l} fecha={fecha} editable={puedeEditar} onTomar={f => tomarTermo(l, f)} onMandar={f => setModal({ tipo: "mandarPiso", fila: f })} />}
                 {l.Termos.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 mt-2">
                     <span className="text-xs text-gray-500 mr-1">Termos por talla:</span>
