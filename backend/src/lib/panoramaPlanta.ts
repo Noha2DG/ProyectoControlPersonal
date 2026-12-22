@@ -19,6 +19,8 @@
 // pesado lleva la harina, así que sale más de lo que entra: la diferencia es la ganancia, no un error.
 import { calcularLbHora, agruparPorArea } from "../../../frontend/src/utils/destajo.js";
 import { tiemposProduccion } from "./empanizado.ts";
+import { sqlAjustesLote, CLASES_ENTERO } from "./destajoPiso.ts";
+const LB_POR_KG = 2.20462;
 
 // CLASIFICADO COLA (17 dic 2026): recibe de Descongelado (o de bodega), toma termo por termo del piso a
 // su hoja del día, pesa en termos por talla y manda desde la hoja (casi siempre a Pelado). También puede
@@ -151,23 +153,26 @@ export async function panoramaPlanta(client: any, fecha: string) {
     GROUP BY Fecha, Origen, Destino
     ORDER BY Fecha`, R.inicio, fecha);
 
-  // Lotes que Pelado tomó del piso, con lo pelado y si ya están terminados (sin transacción abierta):
-  // el rendimiento solo cuenta los terminados (a medio turno, lo tomado sigue en las mesas).
+  // Lotes de Pelado del rango, con el rendimiento IGUAL que Destajo (usuario, 22 dic 2026; ver
+  // lib/destajoPiso.ts y routes/reportes.ts): Procesado ÷ (Ingreso − Bajado), con el ingreso de la
+  // tabla Lotes (incluye lo que entró a mano, no solo "Tomar del piso") y lo bajado en la unidad del
+  // lote. Antes se dividía entre lo tomado del piso y un lote alimentado a mano daba 188 % (14 dic).
+  // Solo cuentan los terminados (sin transacción abierta): a medio turno lo tomado sigue en las mesas.
+  // Los lotes entero (C20…) son de Descabezado, no de Pelado: no entran. Día del lote = Lotes.Fecha,
+  // el mismo del reporte de Destajo.
   const lotesP = q(`
-    SELECT d.LoteProceso AS Lote, d.ClaseProceso AS Clase,
-           DATE_FORMAT(MIN(d.FechaProduccion), '%Y-%m-%d') AS Fecha, SUM(d.PesoKg) AS Tomado,
-           (SELECT COALESCE(SUM(b.PesoKg), 0) FROM MovimientoPiso b
-             WHERE b.Tipo = 'BAJADO' AND b.LoteProceso = d.LoteProceso AND b.ClaseProceso = d.ClaseProceso) AS Bajado,
-           (SELECT COALESCE(SUM(pd.Peso), 0) FROM PesajeDetalle pd
-              JOIN TransaccionesProduccion tp ON tp.TransaccionId = pd.TransaccionId
-             WHERE tp.Lote = d.LoteProceso AND tp.ClaseOrigen = d.ClaseProceso) AS Pelado,
+    SELECT l.Lote, l.Clase, l.UM, DATE_FORMAT(l.Fecha, '%Y-%m-%d') AS Fecha, l.PesoIngreso AS Ingreso,
+           COALESCE((SELECT SUM(pd.Peso) FROM PesajeDetalle pd
+                       JOIN TransaccionesProduccion tp ON tp.TransaccionId = pd.TransaccionId
+                      WHERE tp.Lote = l.Lote AND tp.ClaseOrigen = l.Clase), 0) AS Procesado,
+           (SELECT COUNT(*) FROM TransaccionesProduccion tp WHERE tp.Lote = l.Lote AND tp.ClaseOrigen = l.Clase) AS Transacciones,
            (SELECT COUNT(*) FROM TransaccionesProduccion tp
-             WHERE tp.Lote = d.LoteProceso AND tp.ClaseOrigen = d.ClaseProceso) AS Transacciones,
-           (SELECT COUNT(*) FROM TransaccionesProduccion tp
-             WHERE tp.Lote = d.LoteProceso AND tp.ClaseOrigen = d.ClaseProceso AND tp.Estado = 'Abierta') AS Abiertas
-      FROM MovimientoPiso d
-     WHERE d.Tipo = 'DESTAJO' AND d.BodegaOrigen = 'PELADO' AND d.FechaProduccion BETWEEN ? AND ?
-     GROUP BY d.LoteProceso, d.ClaseProceso`, R.inicio, fecha);
+             WHERE tp.Lote = l.Lote AND tp.ClaseOrigen = l.Clase AND tp.Estado = 'Abierta') AS Abiertas,
+           ${sqlAjustesLote("l")}
+      FROM Lotes l
+     WHERE l.Fecha BETWEEN ? AND ? AND l.Clase NOT IN (${CLASES_ENTERO.map(() => "?").join(",")})
+       AND EXISTS (SELECT 1 FROM TransaccionesProduccion tp WHERE tp.Lote = l.Lote AND tp.ClaseOrigen = l.Clase)`,
+    R.inicio, fecha, ...CLASES_ENTERO);
 
   // Lo que queda al piso de cada área al cerrar la fecha, renglón por renglón con la misma llave que
   // la pantalla del piso (remisión, lote, clase, talla, fecha del lote) y solo los renglones
@@ -366,10 +371,15 @@ export async function panoramaPlanta(client: any, fecha: string) {
     Fecha: fecha,
     Rangos: { dia: R.dia, semana: R.semana, mes: R.mes },
     Diario: [...diario.map(x => ({ Fecha: x.Fecha, Origen: x.Origen, Destino: x.Destino, Kg: Number(x.Kg) })), ...empFlujo],
-    Lotes: lotes.map(l => ({
-      Lote: l.Lote, Clase: l.Clase, Fecha: l.Fecha, Tomado: r2(l.Tomado), Bajado: r2(l.Bajado), Pelado: r2(l.Pelado),
-      Terminado: Number(l.Transacciones) > 0 && Number(l.Abiertas) === 0,
-    })),
+    // Procesado y Trabajado (ingreso − bajado) en kg, para sumar lotes en libras con lotes en kilos.
+    Lotes: lotes.map(l => {
+      const aKg = (v: any) => (l.UM === "LB" ? Number(v) / LB_POR_KG : Number(v));
+      return {
+        Lote: l.Lote, Clase: l.Clase, Fecha: l.Fecha,
+        Procesado: r2(aKg(l.Procesado)), Trabajado: r2(aKg(Number(l.Ingreso) - Number(l.Bajado))),
+        Terminado: Number(l.Transacciones) > 0 && Number(l.Abiertas) === 0,
+      };
+    }),
     AlPiso: alPiso,
     // Por día y por área, con números (null = 0). La pantalla suma el periodo.
     PorDia: {

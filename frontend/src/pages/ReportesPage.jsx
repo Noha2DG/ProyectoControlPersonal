@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { authHeader } from "../context/AuthContext.jsx";
 import { fmtNum } from "../utils/numero.js";
 
@@ -78,7 +78,8 @@ const METRICAS = {
       { t: "Pelado", kg: s => s.Pelado },
       { t: "Bajado de las mesas", kg: s => s.Bajado, soloResumen: true },
       { t: "Ritmo peladoras (lb/hr)", lbh: (s, r) => r.lbHora, clave: true, principal: true },
-      { t: "Rendimiento (lotes terminados)", pct: (s, r) => r.rend, clave: true },
+      // Igual que Destajo: procesado ÷ (ingreso − bajado), solo lotes terminados (22 dic 2026).
+      { t: "Rendimiento (lotes terminados)", pct: (s, r) => r.rend, vacio: "sin lotes terminados", clave: true },
       { t: "Lotes terminados / en mesas", txt: (s, r) => `${r.lotesTerminados} / ${r.lotesEnMesas}`, soloResumen: true },
     ],
   },
@@ -131,8 +132,8 @@ function sumaArea(datos, area, desde, hasta) {
 }
 function valorFila(f, s, r) {
   if (f.kg) { const v = f.kg(s, r); return (f.signo && v > 0 ? "+" : "") + kg(v) + " kg"; }
-  if (f.lbh) { const v = f.lbh(s, r); return v === undefined ? "calculando…" : v == null ? "—" : `${fmtNum(v, 1)} lb/hr`; }
-  if (f.pct) return pct(f.pct(s, r));
+  if (f.lbh) { const v = f.lbh(s, r); return v === undefined ? (r.errorRitmo ? "sin dato" : "calculando…") : v == null ? "—" : `${fmtNum(v, 1)} lb/hr`; }
+  if (f.pct) { const v = f.pct(s, r); return v == null && f.vacio ? f.vacio : pct(v); }
   return f.txt(s, r);
 }
 
@@ -163,8 +164,8 @@ function resumirPeriodo(datos, per) {
   const merma = a => flujo[`${a}|MERMA`] ?? 0;
   const lotes = datos.Lotes.filter(l => l.Fecha >= desde && l.Fecha <= hasta);
   const term = lotes.filter(l => l.Terminado);
-  const mpTerm = term.reduce((s, l) => s + l.Tomado - l.Bajado, 0);
-  const pelTerm = term.reduce((s, l) => s + l.Pelado, 0);
+  const mpTerm = term.reduce((s, l) => s + l.Trabajado, 0);
+  const pelTerm = term.reduce((s, l) => s + l.Procesado, 0);
   const area = Object.fromEntries(AREAS.map(a => [a, sumaArea(datos, a, desde, hasta)]));
   return {
     desde, hasta, flujo, entro, salio, merma, area,
@@ -172,6 +173,7 @@ function resumirPeriodo(datos, per) {
     lotesTerminados: term.length, lotesEnMesas: lotes.length - term.length,
     lbHora: lbHoraDe(datos.Ritmo, desde, hasta),
     lbHoraEmp: { EXPORTACION: lbHoraDe(ritmoEmp(datos, "EXPORTACION"), desde, hasta), LOCAL: lbHoraDe(ritmoEmp(datos, "LOCAL"), desde, hasta) },
+    errorRitmo: datos.ErrorRitmo || "",
     lotesEmpAbiertos: datos.LotesEmpanizadoAbiertos ?? 0,
     lotesClaAbiertos: datos.LotesClasificadoAbiertos ?? 0,
   };
@@ -293,7 +295,12 @@ function Flujo({ r, onAbrir }) {
 }
 
 // ── Línea de lb/hr por día (Pelado). Una sola escala: va en su propio gráfico, no encima de las barras.
-function LineaLbHora({ dias, etiquetas, ritmo, alto = 110, color = COLOR.PELADO }) {
+function LineaLbHora({ dias, etiquetas, ritmo, error = "", alto = 110, color = COLOR.PELADO }) {
+  if (ritmo == null && error) return (
+    <div className="flex items-center justify-center text-xs text-red-600 text-center px-3" style={{ height: alto }}>
+      No se pudo calcular el ritmo: {error}.
+    </div>
+  );
   if (ritmo == null) return (
     <div className="flex items-center justify-center gap-2 text-xs text-gray-400" style={{ height: alto }}>
       <span className="w-3 h-3 border-2 border-orange-400 border-t-transparent rounded-full animate-spin" />Calculando el ritmo…
@@ -359,14 +366,29 @@ export default function ReportesPage() {
   const [base, setBase] = useState(null);
   // El ritmo (lb/hr) viene de su propia ruta y llega después: null = todavía calculando.
   const [ritmo, setRitmo] = useState(null);
+  // Si la ruta del ritmo falla, se dice (22 dic 2026): antes una respuesta con error se tiraba en
+  // silencio y la pantalla quedaba en "calculando…" para siempre.
+  const [errorRitmo, setErrorRitmo] = useState("");
+  const fechaActual = useRef(fecha);
+  useEffect(() => { fechaActual.current = fecha; }, [fecha]);
   const [error, setError] = useState("");
   const [abierta, setAbierta] = useState(null);
 
   const cargar = useCallback(async () => {
     // El ritmo se pide en paralelo pero no detiene la pantalla: el flujo y las tarjetas se muestran
-    // en cuanto llega el panorama, y las lb/hr se completan cuando llegan.
+    // en cuanto llega el panorama, y las lb/hr se completan cuando llegan. Al refrescar se queda el
+    // ritmo que ya había hasta que llegue el nuevo. Una respuesta de otra fecha (el usuario cambió
+    // de fecha mientras se calculaba) no se usa.
     fetch(`/api/gerencia/panorama/ritmo?fecha=${fecha}`, { headers: authHeader() })
-      .then(r => (r.ok ? r.json() : null)).then(d => { if (d?.Fecha === fecha) setRitmo(d); }).catch(() => {});
+      .then(async r => {
+        const d = await r.json().catch(() => null);
+        if (!r.ok) throw new Error(d?.error || (r.status === 502 || r.status === 504
+          ? "el servidor tardó demasiado en calcularlo" : `error ${r.status} del servidor`));
+        if (!d || !Array.isArray(d.Ritmo)) throw new Error("respuesta incompleta del servidor");
+        return d;
+      })
+      .then(d => { if (d.Fecha === fecha && fechaActual.current === fecha) { setRitmo(d); setErrorRitmo(""); } })
+      .catch(e => { if (fechaActual.current === fecha) setErrorRitmo(e.message === "Failed to fetch" ? "no se pudo conectar con el servidor" : e.message); });
     try {
       const res = await fetch(`/api/gerencia/panorama?fecha=${fecha}`, { headers: authHeader() });
       const d = await res.json();
@@ -375,9 +397,10 @@ export default function ReportesPage() {
   }, [fecha]);
   // Al cambiar de fecha, lo de la fecha anterior no vale: se muestra calculando hasta que llegue.
   const [fechaVista, setFechaVista] = useState(fecha);
-  if (fechaVista !== fecha) { setFechaVista(fecha); setRitmo(null); }
+  if (fechaVista !== fecha) { setFechaVista(fecha); setRitmo(null); setErrorRitmo(""); }
   const datos = useMemo(() => (base && base.Fecha === fecha
-    ? { ...base, Ritmo: ritmo ? ritmo.Ritmo : null, RitmoEmpanizado: ritmo ? (ritmo.RitmoEmpanizado ?? []) : null } : null), [base, ritmo, fecha]);
+    ? { ...base, Ritmo: ritmo ? ritmo.Ritmo : null, RitmoEmpanizado: ritmo ? (ritmo.RitmoEmpanizado ?? []) : null, ErrorRitmo: ritmo ? "" : errorRitmo } : null),
+    [base, ritmo, fecha, errorRitmo]);
   useEffect(() => { cargar(); }, [cargar]);
   // En vivo: con la fecha de hoy se refresca cada 2 min (el servidor guarda 1 min).
   useEffect(() => {
@@ -431,6 +454,13 @@ export default function ReportesPage() {
           </span>
         </div>
       </div>
+
+      {datos.ErrorRitmo && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+          <span>No se pudo calcular el ritmo (lb/hr): {datos.ErrorRitmo}.</span>
+          <button onClick={cargar} className="shrink-0 rounded-md border border-red-300 bg-white px-3 py-1 font-semibold hover:bg-red-100">Reintentar</button>
+        </div>
+      )}
 
       {/* Recorrido */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
@@ -501,14 +531,14 @@ export default function ReportesPage() {
                     <span className="text-sm font-semibold">Ritmo peladoras <span className="font-normal text-gray-400">· lb/hr</span></span>
                     <span className="text-xs text-gray-500 tabular-nums">{acum} <b>{R[acum].lbHora === undefined ? "…" : R[acum].lbHora == null ? "—" : fmtNum(R[acum].lbHora, 1)}</b> lb/hr</span>
                   </div>
-                  <LineaLbHora dias={serie.dias} etiquetas={serie.etiquetas} ritmo={datos.Ritmo} />
+                  <LineaLbHora dias={serie.dias} etiquetas={serie.etiquetas} ritmo={datos.Ritmo} error={datos.ErrorRitmo} />
                 </>)}
                 {a === "EMPANIZADO" && (<>
                   <div className="flex items-baseline justify-between mt-2">
                     <span className="text-sm font-semibold">Ritmo Red Lobster <span className="font-normal text-gray-400">· lb/hr</span></span>
                     <span className="text-xs text-gray-500 tabular-nums">{acum} <b>{R[acum].lbHoraEmp.EXPORTACION === undefined ? "…" : R[acum].lbHoraEmp.EXPORTACION == null ? "—" : fmtNum(R[acum].lbHoraEmp.EXPORTACION, 1)}</b> lb/hr</span>
                   </div>
-                  <LineaLbHora dias={serie.dias} etiquetas={serie.etiquetas} ritmo={ritmoEmp(datos, "EXPORTACION")} color={COLOR.EMPANIZADO} />
+                  <LineaLbHora dias={serie.dias} etiquetas={serie.etiquetas} ritmo={ritmoEmp(datos, "EXPORTACION")} error={datos.ErrorRitmo} color={COLOR.EMPANIZADO} />
                 </>)}
               </button>
             );
@@ -564,11 +594,11 @@ function ResumenArea({ area, R, per, datos, serie, onCerrar }) {
           <Barras valores={serie.dias.map(dd => serie.valor(area, dd))} etiquetas={serie.etiquetas} color={COLOR[area]} alto={130} />
           {area === "PELADO" && (<>
             <h3 className="text-sm font-bold mt-4 mb-1">Ritmo de las peladoras · lb/hr</h3>
-            <LineaLbHora dias={serie.dias} etiquetas={serie.etiquetas} ritmo={datos.Ritmo} alto={130} />
+            <LineaLbHora dias={serie.dias} etiquetas={serie.etiquetas} ritmo={datos.Ritmo} error={datos.ErrorRitmo} alto={130} />
           </>)}
           {area === "EMPANIZADO" && (<>
             <h3 className="text-sm font-bold mt-4 mb-1">Ritmo Red Lobster · lb/hr</h3>
-            <LineaLbHora dias={serie.dias} etiquetas={serie.etiquetas} ritmo={ritmoEmp(datos, "EXPORTACION")} alto={130} color={COLOR.EMPANIZADO} />
+            <LineaLbHora dias={serie.dias} etiquetas={serie.etiquetas} ritmo={ritmoEmp(datos, "EXPORTACION")} error={datos.ErrorRitmo} alto={130} color={COLOR.EMPANIZADO} />
           </>)}
 
           <h3 className="text-sm font-bold mt-5 mb-2">A dónde se fue · {PERIODOS.find(p => p[0] === per)[1].toLowerCase()}</h3>
