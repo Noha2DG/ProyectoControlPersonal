@@ -130,12 +130,13 @@ function ContenidoHoja({ remision, vista = "resumen" }) {
   const interno = remision.Destino === "Area";
   // Muestra para análisis: ni cliente ni bodega, el documento dice para qué salió.
   const muestra = remision.Destino === "Muestra";
+  const personal = remision.Destino === "Personal";
   const exportacion = remision.PideEmbarque === true;
 
-  const destino = muestra ? "Muestra para análisis" : interno
+  const destino = muestra ? "Muestra para análisis" : personal ? "Donación al personal" : interno
     ? (remision.NombreBodegaDestino || remision.NombreAreaDestino || remision.BodegaDestino || remision.AreaDestino)
     : (remision.NombreCliente || "-") + (remision.NombreSubcliente ? ` — ${remision.NombreSubcliente}` : "");
-  const titulo = muestra ? "Salida de muestra para análisis" : interno ? "Vale de traslado interno" : "Remisión de despacho";
+  const titulo = muestra ? "Salida de muestra para análisis" : personal ? "Salida por donación al personal" : interno ? "Vale de traslado interno" : "Remisión de despacho";
 
   let tabla;
   if (vista === "fila") {
@@ -258,7 +259,7 @@ function ContenidoHoja({ remision, vista = "resumen" }) {
         </div>
         <div className="grid grid-cols-2 gap-x-8 gap-y-1 px-4 py-2 text-[13px]" style={{ background: C.hielo, color: C.marea }}>
           <div>
-            <span className="opacity-70">{muestra ? "Destino:" : interno ? "Bodega de destino:" : "Cliente:"}</span>{" "}
+            <span className="opacity-70">{muestra || personal ? "Destino:" : interno ? "Bodega de destino:" : "Cliente:"}</span>{" "}
             <b>{destino}</b>
           </div>
           {remision.CodigoPedido && (

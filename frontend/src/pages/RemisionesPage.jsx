@@ -63,6 +63,7 @@ async function leerJSON(res) {
 
 function destinoDe(r) {
   if (r.Destino === "Muestra") return "Muestra para análisis";
+  if (r.Destino === "Personal") return "Donación al personal";
   if (r.BodegaDestino || r.AreaDestino) {
     // La bodega a la que se cargó; las remisiones de antes de oct 2026 sin bodega muestran su área.
     const lugar = r.NombreBodegaDestino || r.NombreAreaDestino || r.BodegaDestino || r.AreaDestino;
@@ -96,6 +97,8 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
   // Muestra para análisis: sin cliente ni bodega destino. Es la única salida de un contenedor
   // importado pendiente de liberar (solo la ve quien tiene el permiso "Liberar materia prima").
   const esMuestra = serie?.Destino === "Muestra";
+  // Donación al personal: tampoco lleva cliente ni bodega destino.
+  const esPersonal = serie?.Destino === "Personal";
   const pideEmbarque = serie?.PideEmbarque === true;
   // Un borrador creado antes de que la serie pidiera pedido (Venta Local, 18 dic 2026) se sigue
   // editando con el cliente a mano; el backend acepta lo mismo mientras no le pongan pedido.
@@ -149,8 +152,8 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
         // claridad del payload, pero la fuente de verdad es CodigoPedido.
         CodigoCliente: aCliente ? Number(codigoCliente) : null,
         CodigoSubcliente: aCliente ? codigoSubcliente : null,
-        BodegaDestino: aCliente || esMuestra ? null : bodegaDestino,
-        RecibidoPor: aCliente || esMuestra ? null : recibidoPor,
+        BodegaDestino: aCliente || esMuestra || esPersonal ? null : bodegaDestino,
+        RecibidoPor: aCliente || esMuestra || esPersonal ? null : recibidoPor,
         CodigoPedido: pidePedido ? codigoPedido : null,
         EsMixta: pidePedido ? esMixta || esMostrador : false,
         Contenedor: contenedor, Sello: sello, Observaciones: observaciones,
@@ -248,6 +251,11 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
             <p className="text-sm text-gray-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
               Lo que se escanee aquí sale de bodega para el análisis. Es la única salida permitida de un contenedor
               pendiente de liberar. Anote en Observaciones para qué es la muestra.
+            </p>
+          ) : esPersonal ? (
+            <p className="text-sm text-gray-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              Lo que se escanee aquí sale de bodega como donación para el personal. Anote en Observaciones el motivo
+              o a quién se entrega.
             </p>
           ) : aCliente ? (
             <div className="grid grid-cols-2 gap-4">

@@ -86,6 +86,8 @@ function resolverEmbarque(serie: Serie, body: any) {
   return { Contenedor: contenedor, Sello: sello };
 }
 
+export const DESTINO_PERSONAL = "Personal";
+
 // Resuelve el destino del documento a partir de lo que declara la SERIE, no de una lista de tipos
 // escrita aquí. Tres formas, en orden de precedencia:
 //   1. Destino 'Area'   → traslado interno: se exige AreaDestino y no hay cliente.
@@ -97,6 +99,11 @@ function resolverEmbarque(serie: Serie, body: any) {
 // foto del momento. Si mañana alguien corrige el cliente del pedido, un documento ya impreso y
 // entregado no puede cambiar de destinatario retroactivamente.
 export async function resolverDestino(client: any, serie: Serie, body: any) {
+  // Donación al personal: sale de bodega para la gente de planta, sin cliente ni piso de destino.
+  // A diferencia de la muestra, no se lleva lo pendiente de liberar (bloqueoDeSalida la trata normal).
+  if (serie.Destino === DESTINO_PERSONAL) {
+    return { CodigoCliente: null, CodigoSubcliente: null, AreaDestino: null, BodegaDestino: null, CodigoPedido: null, RecibidoPor: null };
+  }
   // Muestra para análisis: sale de bodega para que la analicen, no va a un cliente ni al piso de nadie.
   if (serie.Destino === DESTINO_MUESTRA) {
     return { CodigoCliente: null, CodigoSubcliente: null, AreaDestino: null, BodegaDestino: null, CodigoPedido: null, RecibidoPor: null };
