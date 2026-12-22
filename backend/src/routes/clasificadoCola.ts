@@ -73,7 +73,7 @@ router.post("/tomar", ...editar, async (req: AuthRequest, res) => {
     const b = req.body ?? {};
     res.status(201).json(await enTx(tx => C.tomar(tx, {
       LoteId: b.LoteId, Lote: b.Lote, Clase: b.Clase, Lineas: Array.isArray(b.Lineas) ? b.Lineas : null,
-      fecha: hoyGT(), operador: operador(req) })));
+      ClienteCodigo: b.ClienteCodigo, fecha: hoyGT(), operador: operador(req) })));
   } catch (e) { fallo(res, e); }
 });
 
@@ -106,6 +106,11 @@ router.delete("/bajados/:grupo", ...editar, async (req, res) => {
 });
 
 // ── Lotes ──
+// Cambiar el cliente del lote: { ClienteCodigo }. Lo ya mandado conserva el suyo.
+router.put("/lotes/:id/cliente", ...editar, async (req, res) => {
+  try { res.json(await enTx(tx => C.cambiarCliente(tx, Number(req.params.id), req.body?.ClienteCodigo))); } catch (e) { fallo(res, e); }
+});
+
 router.post("/lotes/unir", ...editar, async (req: AuthRequest, res) => {
   try { res.json(await enTx(tx => C.unir(tx, { Lotes: req.body?.Lotes ?? [], Base: req.body?.Base, fecha: hoyGT(), operador: operador(req) }))); } catch (e) { fallo(res, e); }
 });

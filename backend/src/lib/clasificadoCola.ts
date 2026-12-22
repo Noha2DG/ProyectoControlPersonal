@@ -105,22 +105,63 @@ export async function catalogos(client: any) {
        WHERE Activo = 1 AND LlevaPiso = 1 AND Codigo NOT IN (${enLista(NO_SON_DESTINO)}) ORDER BY Orden, Nombre`, ...NO_SON_DESTINO),
   ]) as any[][];
   return {
+    Clientes: await clientesActivos(client),
     Tallas: tallas.map(t => ({ Codigo: Number(t.Codigo), Descripcion: String(t.Descripcion) })),
     Destinos: destinos.map(d => ({ Codigo: String(d.Codigo), Nombre: String(d.Nombre) })),
     Tolerancia: TOLERANCIA, MaxPeso: MAX_PESO, CapacidadTermo: CAPACIDAD_TERMO,
   };
 }
 
+// ── Cliente del lote ────────────────────────────────────────────────────────────────────────────
+// El cliente se elige POR LOTE (usuario, 22 dic 2026), obligatorio, solo el cliente (sin pedido), de los
+// que tienen pedido activo: la misma lista de Tratamiento. Al mandar un termo se le copia el del lote, así
+// lo ya mandado conserva el suyo si después se cambia ("lo mandado queda con el anterior").
+export async function clientesActivos(client: any) {
+  const pedidos: any[] = await client.$queryRawUnsafe(`
+    SELECT p.CodigoPedido, p.Descripcion, c.Codigo, c.RazonSocial
+      FROM Pedidos p JOIN Clientes c ON c.Codigo = p.CodigoCliente
+     WHERE p.Estatus = 'Proceso' AND c.Estatus = 'Activo'
+     ORDER BY c.RazonSocial, p.FechaInicio DESC, p.CodigoPedido`);
+  const m = new Map<number, { Codigo: number; RazonSocial: string; Pedidos: any[] }>();
+  for (const x of pedidos) {
+    const k = Number(x.Codigo);
+    if (!m.has(k)) m.set(k, { Codigo: k, RazonSocial: String(x.RazonSocial), Pedidos: [] });
+    m.get(k)!.Pedidos.push({ CodigoPedido: x.CodigoPedido, Descripcion: x.Descripcion });
+  }
+  return [...m.values()];
+}
+
+async function validarCliente(tx: any, cliente: any) {
+  const codigo = Number(cliente);
+  if (!codigo) throw new ErrorClasificado(400, "Escoja para qué cliente se clasifica el lote");
+  const [c]: any[] = await tx.$queryRawUnsafe(`SELECT Codigo, RazonSocial, Estatus FROM Clientes WHERE Codigo = ?`, codigo);
+  if (!c) throw new ErrorClasificado(400, `El cliente ${codigo} no existe`);
+  if (c.Estatus !== "Activo") throw new ErrorClasificado(400, `${c.RazonSocial} no está activo`);
+  return codigo;
+}
+
+/** Cambia el cliente del lote. Lo ya mandado conserva el que tenía. */
+export async function cambiarCliente(tx: any, loteId: number, cliente: any) {
+  const lote = await loteBloqueado(tx, loteId);
+  abierto(lote);
+  const codigo = await validarCliente(tx, cliente);
+  await tx.$executeRawUnsafe(`UPDATE ClasificadoLote SET ClienteCodigo = ? WHERE LoteId = ?`, codigo, loteId);
+  return { ok: true, LoteId: loteId, ClienteCodigo: codigo };
+}
+
 // ── Lotes que se clasifican ─────────────────────────────────────────────────────────────────────
 async function lotesAbiertos(client: any) {
   const rows: any[] = await client.$queryRawUnsafe(`
-    SELECT cl.LoteId, cl.Lote, cl.Clase, DATE_FORMAT(cl.CreadoEn, '%Y-%m-%d %H:%i') AS CreadoEn, o.LoteOrigen
+    SELECT cl.LoteId, cl.Lote, cl.Clase, DATE_FORMAT(cl.CreadoEn, '%Y-%m-%d %H:%i') AS CreadoEn, o.LoteOrigen,
+           cl.ClienteCodigo, cli.RazonSocial AS Cliente
       FROM ClasificadoLote cl JOIN ClasificadoLoteOrigen o ON o.LoteId = cl.LoteId
+      LEFT JOIN Clientes cli ON cli.Codigo = cl.ClienteCodigo
      WHERE cl.Estado = 'Abierto' ORDER BY cl.LoteId, o.UnidoEn, o.LoteOrigen`);
   const m = new Map<number, any>();
   for (const r of rows) {
     const id = Number(r.LoteId);
-    if (!m.has(id)) m.set(id, { LoteId: id, Lote: String(r.Lote), Clase: String(r.Clase), CreadoEn: r.CreadoEn, Origenes: [] as string[] });
+    if (!m.has(id)) m.set(id, { LoteId: id, Lote: String(r.Lote), Clase: String(r.Clase), CreadoEn: r.CreadoEn, Origenes: [] as string[],
+                                ClienteCodigo: r.ClienteCodigo == null ? null : Number(r.ClienteCodigo), Cliente: r.Cliente ?? null });
     m.get(id).Origenes.push(String(r.LoteOrigen));
   }
   return [...m.values()];
@@ -128,12 +169,12 @@ async function lotesAbiertos(client: any) {
 
 async function loteBloqueado(tx: any, loteId: number) {
   const [l]: any[] = await tx.$queryRawUnsafe(
-    `SELECT LoteId, Lote, Clase, Estado FROM ClasificadoLote WHERE LoteId = ? FOR UPDATE`, loteId);
+    `SELECT LoteId, Lote, Clase, Estado, ClienteCodigo FROM ClasificadoLote WHERE LoteId = ? FOR UPDATE`, loteId);
   if (!l) throw new ErrorClasificado(404, "Ese lote ya no se está clasificando");
   const origenes: any[] = await tx.$queryRawUnsafe(
     `SELECT LoteOrigen FROM ClasificadoLoteOrigen WHERE LoteId = ? ORDER BY UnidoEn, LoteOrigen`, loteId);
   return { LoteId: Number(l.LoteId), Lote: String(l.Lote), Clase: String(l.Clase), Estado: String(l.Estado),
-           Origenes: origenes.map(o => String(o.LoteOrigen)) };
+           ClienteCodigo: l.ClienteCodigo == null ? null : Number(l.ClienteCodigo), Origenes: origenes.map(o => String(o.LoteOrigen)) };
 }
 
 const abierto = (l: { Estado: string; Lote: string }) => {
@@ -302,12 +343,13 @@ async function delDia(client: any, fecha: string) {
   const [mandados, ops, sinClasificar] = await juntas(client, [() => client.$queryRawUnsafe(`
     SELECT t.TermoId, t.LoteId, t.NumeroTermo, t.Talla, ta.Descripcion AS DescripcionTalla, t.Kg, t.BodegaDestino,
            bv.Nombre AS NombreDestino, DATE_FORMAT(t.MandadoEn, '%Y-%m-%d %H:%i') AS MandadoEn, t.MandadoPor,
-           cl.Lote, cl.Clase, c.Descripcion AS DescripcionClase, cl.Estado AS EstadoLote
+           cl.Lote, cl.Clase, c.Descripcion AS DescripcionClase, cl.Estado AS EstadoLote, t.ClienteCodigo, cli.RazonSocial AS Cliente
       FROM ClasificadoTermo t
       JOIN ClasificadoLote cl ON cl.LoteId = t.LoteId
       LEFT JOIN Clase c ON c.Clase = cl.Clase
       LEFT JOIN Tallas ta ON ta.Codigo = t.Talla
       LEFT JOIN BodegaVirtual bv ON bv.Codigo = t.BodegaDestino
+      LEFT JOIN Clientes cli ON cli.Codigo = t.ClienteCodigo
      WHERE t.Estado = 'Mandado' AND t.MandadoEn >= ? AND t.MandadoEn < ?
      ORDER BY t.MandadoEn DESC, t.TermoId DESC`, fecha, sig),
   // Tomas, descartes y bajados del día, uno por operación (Grupo).
@@ -397,6 +439,7 @@ export async function tablero(client: any, fecha: string) {
       // Sin empezar: con qué código saldría si se toma hoy.
       CodigoDelDia: g.LoteId == null ? codigoHoy(g.Lote) : null,
       Origenes: g.Origenes, Finca: finca(g.Lote), CreadoEn: g.CreadoEn,
+      ClienteCodigo: g.ClienteCodigo ?? null, Cliente: g.Cliente ?? null,
       // Al piso = lo que todavía no se toma; En proceso = lo tomado que no ha salido (en termos o sin clasificar).
       AlPiso, EnTermos, EnProceso: c?.EnProceso ?? 0, SinClasificar: c ? r2(c.EnProceso - EnTermos) : 0,
       TallasEtiqueta: [...tallas.entries()].map(([Codigo, Descripcion]) => ({ Codigo, Descripcion })),
@@ -648,11 +691,17 @@ type LineaToma = { RemisionId?: any; Lote: string; Clase: string; Talla: any; Fe
  * con Lineas, solo lo escogido. El piso baja aquí. Si el lote del piso todavía no se clasifica, empieza.
  */
 export async function tomar(tx: any, p: { LoteId?: any; Lote?: string; Clase?: string; Lineas?: LineaToma[] | null;
-                                          fecha: string; operador: string }) {
+                                          ClienteCodigo?: any; fecha: string; operador: string }) {
   await tx.$queryRawUnsafe(`SELECT Codigo FROM BodegaVirtual WHERE Codigo = ? FOR UPDATE`, BODEGA);
   const loteId = await loteDeTrabajo(tx, p);
   const lote = await loteBloqueado(tx, loteId);
   abierto(lote);
+  // Al tomar el primer termo se escoge el cliente del lote (obligatorio); después se cambia con "Cliente…".
+  if (lote.ClienteCodigo == null) {
+    const codigo = await validarCliente(tx, p.ClienteCodigo);
+    await tx.$executeRawUnsafe(`UPDATE ClasificadoLote SET ClienteCodigo = ? WHERE LoteId = ?`, codigo, loteId);
+    lote.ClienteCodigo = codigo;
+  }
   const piso = await lineasDe(tx, lote);
   const hay = new Map(piso.map((x: any) => [claveLinea(x), x]));
 
@@ -797,6 +846,7 @@ export async function mandar(tx: any, termoId: number, p: { Destino: any; fecha:
 
   const lote = await loteBloqueado(tx, t.LoteId);
   abierto(lote);
+  if (lote.ClienteCodigo == null) throw new ErrorClasificado(400, `Escoja primero el cliente de ${lote.Lote} (botón "Cliente…")`);
   // Lo mandado puede pasar de lo que entró (tomado − bajado − descarte) solo hasta el 2 %.
   const c = cuentas((await movidoPorLote(tx, [lote.LoteId])).get(lote.LoteId));
   const exceso = r2(c.Mandado + c.Descarte + kg - c.Entro);
@@ -813,8 +863,8 @@ export async function mandar(tx: any, termoId: number, p: { Destino: any; fecha:
     Motivo: `Clasificado Cola · termo ${t.NumeroTermo}`, operador: p.operador });
   await enlazar(tx, traslado, lote.LoteId, termoId, "MANDAR", termoId);
   await tx.$executeRawUnsafe(`
-    UPDATE ClasificadoTermo SET Estado = 'Mandado', BodegaDestino = ?, Kg = ?, MandadoPor = ?, MandadoEn = NOW() WHERE TermoId = ?`,
-    destino, kg, p.operador, termoId);
+    UPDATE ClasificadoTermo SET Estado = 'Mandado', BodegaDestino = ?, Kg = ?, MandadoPor = ?, MandadoEn = NOW(), ClienteCodigo = ?
+     WHERE TermoId = ?`, destino, kg, p.operador, lote.ClienteCodigo, termoId);
   return { ok: true, Kg: kg, Ganancia: exceso > 0.005 ? exceso : 0, Destino: destino, MovimientoId: traslado };
 }
 
@@ -838,7 +888,8 @@ export async function regresar(tx: any, termoId: number) {
   }
   await borrarOperacion(tx, `cm.TermoId = ? AND cm.Operacion = 'MANDAR'`, termoId);
   await tx.$executeRawUnsafe(`
-    UPDATE ClasificadoTermo SET Estado = 'Abierto', BodegaDestino = NULL, Kg = NULL, MandadoPor = NULL, MandadoEn = NULL WHERE TermoId = ?`, termoId);
+    UPDATE ClasificadoTermo SET Estado = 'Abierto', BodegaDestino = NULL, Kg = NULL, MandadoPor = NULL, MandadoEn = NULL, ClienteCodigo = NULL
+     WHERE TermoId = ?`, termoId);
   return { ok: true };
 }
 
@@ -996,7 +1047,7 @@ export async function unir(tx: any, p: { Lotes: { Lote: string; Clase: string }[
   if (!destino) {
     await tx.$executeRawUnsafe(`INSERT INTO ClasificadoLote (Lote, Clase, CreadoPor) VALUES (?, ?, ?)`, base, clase, p.operador);
     const [{ id }]: any[] = await tx.$queryRawUnsafe(`SELECT LAST_INSERT_ID() AS id`);
-    destino = { LoteId: Number(id), Lote: base, Clase: clase, Estado: "Abierto", Origenes: [] };
+    destino = { LoteId: Number(id), Lote: base, Clase: clase, Estado: "Abierto", ClienteCodigo: null, Origenes: [] };
   }
   for (const l of lotes) {
     if (l.LoteId === destino.LoteId) continue;
@@ -1007,6 +1058,11 @@ export async function unir(tx: any, p: { Lotes: { Lote: string; Clase: string }[
       destino.LoteId, o, p.operador);
   }
   if (destino.Lote !== base) await tx.$executeRawUnsafe(`UPDATE ClasificadoLote SET Lote = ? WHERE LoteId = ?`, base, destino.LoteId);
+  // Queda con el cliente del lote al que se unen; si ese no tenía, con el primero de los otros que tenga.
+  const cliente = destino.ClienteCodigo ?? lotes.find(l => l.ClienteCodigo != null)?.ClienteCodigo ?? null;
+  if (cliente != null && cliente !== destino.ClienteCodigo) {
+    await tx.$executeRawUnsafe(`UPDATE ClasificadoLote SET ClienteCodigo = ? WHERE LoteId = ?`, cliente, destino.LoteId);
+  }
   return { ok: true, LoteId: destino.LoteId, Lote: base, Origenes: todos };
 }
 
@@ -1101,8 +1157,9 @@ export async function cuadreLote(client: any, loteId: number) {
   const [[l], origenes, movido, enTermosAhora, salidaTalla, entradaTalla, salidaDestino, tallas, destinos, termos] = await juntas(client, [
     () => client.$queryRawUnsafe(`
       SELECT cl.LoteId, cl.Lote, cl.Clase, c.Descripcion AS DescripcionClase, cl.Estado, DATE_FORMAT(cl.CreadoEn, '%Y-%m-%d %H:%i') AS CreadoEn,
-             DATE_FORMAT(cl.TerminadoEn, '%Y-%m-%d %H:%i') AS TerminadoEn, cl.TerminadoPor, cl.FueraDeRango
-        FROM ClasificadoLote cl LEFT JOIN Clase c ON c.Clase = cl.Clase WHERE cl.LoteId = ?`, loteId),
+             DATE_FORMAT(cl.TerminadoEn, '%Y-%m-%d %H:%i') AS TerminadoEn, cl.TerminadoPor, cl.FueraDeRango, cli.RazonSocial AS Cliente
+        FROM ClasificadoLote cl LEFT JOIN Clase c ON c.Clase = cl.Clase LEFT JOIN Clientes cli ON cli.Codigo = cl.ClienteCodigo
+       WHERE cl.LoteId = ?`, loteId),
     () => client.$queryRawUnsafe(`SELECT LoteOrigen FROM ClasificadoLoteOrigen WHERE LoteId = ? ORDER BY UnidoEn, LoteOrigen`, loteId),
     () => movidoPorLote(client, [loteId]),
     () => kgEnTermos(client, loteId),
@@ -1114,8 +1171,9 @@ export async function cuadreLote(client: any, loteId: number) {
     () => client.$queryRawUnsafe(`
       SELECT t.TermoId, t.NumeroTermo, t.Talla, t.Estado, t.Kg, t.BodegaDestino, DATE_FORMAT(t.MandadoEn, '%Y-%m-%d %H:%i') AS MandadoEn,
              (SELECT COUNT(*) FROM ClasificadoPeso p WHERE p.TermoId = t.TermoId) AS Pesos,
-             (SELECT ROUND(SUM(p.Kg), 2) FROM ClasificadoPeso p WHERE p.TermoId = t.TermoId) AS KgPesos
-        FROM ClasificadoTermo t WHERE t.LoteId = ? ORDER BY t.MandadoEn IS NULL, t.MandadoEn, t.TermoId`, loteId),
+             (SELECT ROUND(SUM(p.Kg), 2) FROM ClasificadoPeso p WHERE p.TermoId = t.TermoId) AS KgPesos, cli.RazonSocial AS Cliente
+        FROM ClasificadoTermo t LEFT JOIN Clientes cli ON cli.Codigo = t.ClienteCodigo
+       WHERE t.LoteId = ? ORDER BY t.MandadoEn IS NULL, t.MandadoEn, t.TermoId`, loteId),
   ]) as any[];
   if (!l) throw new ErrorClasificado(404, "Lote no encontrado");
   const lote = { Clase: String(l.Clase), Origenes: (origenes as any[]).map(o => String(o.LoteOrigen)) };
@@ -1133,7 +1191,7 @@ export async function cuadreLote(client: any, loteId: number) {
   for (const r of entradaTalla as any[]) etiqueta.set(Number(r.Clave), (etiqueta.get(Number(r.Clave)) ?? 0) + Number(r.Kg));
   return {
     LoteId: Number(l.LoteId), Lote: l.Lote, Clase: l.Clase, DescripcionClase: l.DescripcionClase, Estado: l.Estado,
-    CreadoEn: l.CreadoEn, TerminadoEn: l.TerminadoEn, TerminadoPor: l.TerminadoPor, Origenes: lote.Origenes,
+    CreadoEn: l.CreadoEn, TerminadoEn: l.TerminadoEn, TerminadoPor: l.TerminadoPor, Origenes: lote.Origenes, Cliente: l.Cliente ?? null,
     ...c, AlPiso: alPiso, EnTermos: enTermos, SinClasificar: r2(c.EnProceso - enTermos),
     Diferencia: dif, Pct: c.Entro > 0 ? r2(dif / c.Entro * 100) : 0, Tolerancia: TOLERANCIA,
     FueraDeRango: Number(l.FueraDeRango) === 1,
@@ -1144,7 +1202,7 @@ export async function cuadreLote(client: any, loteId: number) {
     Termos: (termos as any[]).map(t => ({ TermoId: Number(t.TermoId), NumeroTermo: t.NumeroTermo, Talla: t.Talla == null ? null : Number(t.Talla),
       DescripcionTalla: t.Talla == null ? null : nombreTalla.get(Number(t.Talla)) ?? "", Estado: t.Estado,
       Kg: t.Kg == null ? Number(t.KgPesos ?? 0) : Number(t.Kg), Destino: t.BodegaDestino, NombreDestino: t.BodegaDestino ? nombreDestino.get(t.BodegaDestino) : null,
-      MandadoEn: t.MandadoEn, Pesos: Number(t.Pesos) })),
+      MandadoEn: t.MandadoEn, Pesos: Number(t.Pesos), Cliente: t.Cliente ?? null })),
   };
 }
 
@@ -1154,14 +1212,15 @@ export async function reporte(client: any, fecha: string) {
   const sig = diaSiguiente(fecha);
   const [filas, { Descartes, Tomas, Bajados }, terminados] = await juntas(client, [() => client.$queryRawUnsafe(`
     SELECT cl.LoteId, cl.Lote, cl.Clase, c.Descripcion AS DescripcionClase, t.Talla, ta.Descripcion AS DescripcionTalla,
-           t.BodegaDestino, bv.Nombre AS NombreDestino, COUNT(*) AS Termos, ROUND(SUM(t.Kg), 2) AS Kg
+           t.BodegaDestino, bv.Nombre AS NombreDestino, t.ClienteCodigo, cli.RazonSocial AS Cliente, COUNT(*) AS Termos, ROUND(SUM(t.Kg), 2) AS Kg
       FROM ClasificadoTermo t
       JOIN ClasificadoLote cl ON cl.LoteId = t.LoteId
       LEFT JOIN Clase c ON c.Clase = cl.Clase
       LEFT JOIN Tallas ta ON ta.Codigo = t.Talla
       LEFT JOIN BodegaVirtual bv ON bv.Codigo = t.BodegaDestino
+      LEFT JOIN Clientes cli ON cli.Codigo = t.ClienteCodigo
      WHERE t.Estado = 'Mandado' AND t.MandadoEn >= ? AND t.MandadoEn < ?
-     GROUP BY cl.LoteId, cl.Lote, cl.Clase, c.Descripcion, t.Talla, ta.Descripcion, t.BodegaDestino, bv.Nombre`, fecha, sig),
+     GROUP BY cl.LoteId, cl.Lote, cl.Clase, c.Descripcion, t.Talla, ta.Descripcion, t.BodegaDestino, bv.Nombre, t.ClienteCodigo, cli.RazonSocial`, fecha, sig),
     () => delDia(client, fecha),
     () => client.$queryRawUnsafe(`
       SELECT cl.LoteId, cl.Lote, cl.Clase, c.Descripcion AS DescripcionClase, DATE_FORMAT(cl.TerminadoEn, '%H:%i') AS Hora, cl.TerminadoPor,
@@ -1171,11 +1230,16 @@ export async function reporte(client: any, fecha: string) {
   ]) as [any[], Awaited<ReturnType<typeof delDia>>, any[]];
   const lotes = new Map<number, any>();
   const destinos = new Map<string, any>();
+  const clientes = new Map<string, any>();
   for (const f of filas) {
     const id = Number(f.LoteId), kg = Number(f.Kg), n = Number(f.Termos);
-    if (!lotes.has(id)) lotes.set(id, { LoteId: id, Lote: f.Lote, Clase: f.Clase, DescripcionClase: f.DescripcionClase, Kg: 0, Termos: 0, Tallas: new Map() });
+    if (!lotes.has(id)) lotes.set(id, { LoteId: id, Lote: f.Lote, Clase: f.Clase, DescripcionClase: f.DescripcionClase, Kg: 0, Termos: 0, Tallas: new Map(), Clientes: new Set<string>() });
     const l = lotes.get(id);
     l.Kg += kg; l.Termos += n;
+    const cn = f.Cliente ?? "Sin cliente";
+    l.Clientes.add(cn);
+    if (!clientes.has(cn)) clientes.set(cn, { Cliente: cn, Kg: 0, Termos: 0, Lotes: new Set<string>() });
+    const cc = clientes.get(cn); cc.Kg += kg; cc.Termos += n; cc.Lotes.add(String(f.Lote));
     const tk = Number(f.Talla);
     if (!l.Tallas.has(tk)) l.Tallas.set(tk, { Talla: tk, Descripcion: f.DescripcionTalla, Kg: 0, Termos: 0, Destinos: new Set<string>() });
     const t = l.Tallas.get(tk);
@@ -1184,12 +1248,13 @@ export async function reporte(client: any, fecha: string) {
     destinos.get(f.BodegaDestino).Kg += kg; destinos.get(f.BodegaDestino).Termos += n;
   }
   const PorLote = [...lotes.values()].map(l => ({
-    ...l, Kg: r2(l.Kg),
+    ...l, Kg: r2(l.Kg), Clientes: [...l.Clientes].join(", "),
     Tallas: [...l.Tallas.values()].map((t: any) => ({ ...t, Kg: r2(t.Kg), Pct: l.Kg > 0 ? r2(t.Kg / l.Kg * 100) : 0, Destinos: [...t.Destinos].join(", ") }))
       .sort((a: any, b: any) => b.Kg - a.Kg),
   })).sort((a, b) => a.Lote.localeCompare(b.Lote));
   return {
     Fecha: fecha, Tolerancia: TOLERANCIA, PorLote,
+    PorCliente: [...clientes.values()].map(c => ({ ...c, Kg: r2(c.Kg), Lotes: [...c.Lotes].sort().join(", ") })).sort((a, b) => b.Kg - a.Kg),
     PorDestino: [...destinos.values()].map(d => ({ ...d, Kg: r2(d.Kg) })).sort((a, b) => b.Kg - a.Kg),
     Descartes, Tomas, Bajados,
     Terminados: terminados.map(t => conPct({ ...t, LoteId: Number(t.LoteId), Entro: Number(t.Entro), Mandado: Number(t.Mandado),

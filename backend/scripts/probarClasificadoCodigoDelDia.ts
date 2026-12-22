@@ -19,6 +19,9 @@ class Revertir extends Error {}
 try {
   await prisma.$transaction(async (tx: any) => {
     await tx.$executeRawUnsafe(`SET SESSION innodb_lock_wait_timeout = 10`);
+    // Cliente del lote (obligatorio desde el 22 dic 2026): cualquiera activo, la prueba se revierte.
+    const [cli]: any[] = await tx.$queryRawUnsafe(`SELECT Codigo FROM Clientes WHERE Estatus = 'Activo' ORDER BY Codigo LIMIT 1`);
+    const CLI = Number(cli.Codigo);
     const ingreso = (lote: string, termo: string, kg: number) => tx.$executeRawUnsafe(`
       INSERT INTO MovimientoPiso (Tipo, FechaProduccion, BodegaDestino, Lote, Clase, Talla, FechaLote, Peso, UM, PesoKg, NumeroTermo, Motivo, RegistradoPor)
       VALUES ('INGRESO', ?, 'CLASIFICADO_COLA', ?, 'D30', 321, '2026-12-01', ?, 'KG', ?, ?, 'fixture', ?)`, HOY, lote, kg, kg, termo, OP);
@@ -39,14 +42,14 @@ try {
     console.log(`1. Al tomar, el lote sale con el código del día (${Q})`);
     const tab0 = await C.tablero(tx, HOY);
     check(tab0.Lotes.find((l: any) => l.Lote === "G101Q014" && !l.LoteId)?.CodigoDelDia === Q, `sin empezar, el tablero avisa que saldría como ${Q}`);
-    const t1 = await C.tomar(tx, { Lote: "G101Q014", Clase: "D30", Lineas: [linea("G101Q014", "Q1", 100)], fecha: HOY, operador: OP });
+    const t1 = await C.tomar(tx, { ClienteCodigo: CLI, Lote: "G101Q014", Clase: "D30", Lineas: [linea("G101Q014", "Q1", 100)], fecha: HOY, operador: OP });
     let l1 = await loteDe(t1.LoteId);
     check(l1.Lote === Q && l1.Origenes.join() === "G101Q014", `G101Q014 → lote ${l1.Lote}, origen ${l1.Origenes.join()}`);
     const [ab]: any[] = await tx.$queryRawUnsafe(`SELECT COUNT(*) n FROM ClasificadoLote WHERE Lote = ? AND Clase = 'D30' AND Estado = 'Abierto'`, Q);
     check(Number(ab.n) === 1, "un solo lote abierto con ese código");
 
     console.log("2. Otro origen de la misma piscina ese día se suma al mismo lote (como Destajo)");
-    const t2 = await C.tomar(tx, { Lote: "G102Q014", Clase: "D30", Lineas: [linea("G102Q014", "Q2", 50)], fecha: HOY, operador: OP });
+    const t2 = await C.tomar(tx, { ClienteCodigo: CLI, Lote: "G102Q014", Clase: "D30", Lineas: [linea("G102Q014", "Q2", 50)], fecha: HOY, operador: OP });
     l1 = await loteDe(t1.LoteId);
     check(t2.LoteId === t1.LoteId && l1.Origenes.join() === "G101Q014,G102Q014", `G102Q014 cae en ${Q} (orígenes ${l1.Origenes.join(" + ")})`);
     const tab1 = await C.tablero(tx, HOY);
@@ -63,7 +66,7 @@ try {
     const tab2 = await C.tablero(tx, HOY);
     check(tab2.Lotes.some((l: any) => l.LoteId === t1.LoteId && l.AlPiso === 30) && !tab2.Lotes.some((l: any) => !l.LoteId && l.Lote === "G101Q014"),
       `en el tablero lo bajado se ve dentro de ${Q}, no como lote suelto`);
-    const t3 = await C.tomar(tx, { LoteId: t1.LoteId, Lineas: [linea("G101Q014", "ZQ-B", 30)], fecha: HOY, operador: OP });
+    const t3 = await C.tomar(tx, { ClienteCodigo: CLI, LoteId: t1.LoteId, Lineas: [linea("G101Q014", "ZQ-B", 30)], fecha: HOY, operador: OP });
     check(t3.LoteId === t1.LoteId && await piso("G101Q014") === 0, "retomarlo lo regresa al mismo lote");
 
     console.log("4. Lo mandado sale con el código del día");
@@ -79,7 +82,7 @@ try {
     const u = await C.unir(tx, { Lotes: [{ Lote: "G103K025", Clase: "D30" }, { Lote: "G104K025", Clase: "D30" }], Base: "G104K025", fecha: HOY, operador: OP });
     const lu = await loteDe(u.LoteId);
     check(u.Lote === K && lu.Lote === K && lu.Origenes.join() === "G103K025,G104K025", `G103K025 + G104K025 → ${lu.Lote}`);
-    const t4 = await C.tomar(tx, { LoteId: u.LoteId, fecha: HOY, operador: OP });
+    const t4 = await C.tomar(tx, { ClienteCodigo: CLI, LoteId: u.LoteId, fecha: HOY, operador: OP });
     check(t4.LoteId === u.LoteId && t4.Kg === 70, "tomar el lote unido se lleva los 70 kg de los dos");
     // Unir un lote ya empezado con otro suelto: conserva su código; desde la pantalla llega por orígenes.
     await ingreso("G105K025", "K3", 10);
@@ -88,7 +91,7 @@ try {
     check(u2.LoteId === u.LoteId && u2.Lote === K && (await loteDe(u.LoteId)).Origenes.length === 3, `G105K025 se une a ${K} ya empezado`);
 
     console.log("6. Código que no se puede leer: se queda con el de origen");
-    const z = await C.tomar(tx, { Lote: "ZZCLD01", Clase: "D30", Lineas: [linea("ZZCLD01", "Z1", 20)], fecha: HOY, operador: OP });
+    const z = await C.tomar(tx, { ClienteCodigo: CLI, Lote: "ZZCLD01", Clase: "D30", Lineas: [linea("ZZCLD01", "Z1", 20)], fecha: HOY, operador: OP });
     check((await loteDe(z.LoteId)).Lote === "ZZCLD01", "ZZCLD01 → ZZCLD01");
 
     throw new Revertir();

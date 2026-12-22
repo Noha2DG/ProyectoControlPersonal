@@ -112,7 +112,7 @@ function ModalNumero({ termo, onConfirmar, onCerrar }) {
 }
 
 // El destino se escoge siempre (no se propone): igual que el cierre de Pelado.
-function ModalMandar({ termo, cat, onConfirmar, onCerrar }) {
+function ModalMandar({ termo, cat, cliente, onConfirmar, onCerrar }) {
   const [destino, setDestino] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const nombre = cat.Destinos.find(d => d.Codigo === destino)?.Nombre;
@@ -124,6 +124,9 @@ function ModalMandar({ termo, cat, onConfirmar, onCerrar }) {
         <span>{termo.DescripcionClase}</span>
         <span>Talla <b>{tallaTxt(termo.Talla, termo.DescripcionTalla)}</b></span>
         <span className="ml-auto font-bold text-gray-800">{fmtNum(termo.Kg)} kg · {termo.Pesos.length} pesos</span>
+        {/* El cliente es del lote; al mandar, el termo se queda con este aunque después se cambie. */}
+        <span className="basis-full">Cliente {cliente ? <b className="text-violet-800">{cliente}</b>
+          : <b className="text-red-700">sin escoger: escójalo con "Cliente…" en el lote</b>}</span>
       </div>
       <div>
         <Etiqueta>¿A dónde va?</Etiqueta>
@@ -137,7 +140,7 @@ function ModalMandar({ termo, cat, onConfirmar, onCerrar }) {
         </div>
       </div>
       <Botones onCancelar={onCerrar} onAceptar={confirmar} texto={nombre ? `Mandar a ${nombre}` : "Escoja el destino"}
-        ocupado={ocupado} deshabilitado={!destino} color="bg-emerald-600 hover:bg-emerald-700" />
+        ocupado={ocupado} deshabilitado={!destino || !cliente} color="bg-emerald-600 hover:bg-emerald-700" />
     </Marco>
   );
 }
@@ -182,6 +185,55 @@ function ModalMandarPiso({ fila, cat, onConfirmar, onCerrar }) {
 
 // Unir lotes, como "Unificar" de Destajo: se marcan los lotes (misma clase) y se escoge, sin nada
 // preescogido, con qué código sale. Si uno ya se está clasificando, los demás se le unen con su código.
+// Cliente del lote (usuario, 22 dic 2026: "el cliente se elige por lote"): obligatorio, solo el cliente, de los
+// que tienen pedido activo (la misma lista de Tratamiento). Lo ya mandado conserva el que tenía.
+function ModalCliente({ titulo, lote, clientes, actual, aviso, texto, onConfirmar, onCerrar }) {
+  const [cliente, setCliente] = useState(actual != null ? String(actual) : "");
+  const [filtro, setFiltro] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const lista = useMemo(() => {
+    const f = filtro.trim().toUpperCase();
+    if (!f) return clientes;
+    return clientes.filter(c => c.RazonSocial.toUpperCase().includes(f) ||
+      c.Pedidos.some(x => String(x.CodigoPedido).toUpperCase().includes(f) || String(x.Descripcion ?? "").toUpperCase().includes(f)));
+  }, [clientes, filtro]);
+  const nombre = clientes.find(c => String(c.Codigo) === cliente)?.RazonSocial;
+  const confirmar = async () => { if (!cliente) return; setOcupado(true); await onConfirmar(Number(cliente)); setOcupado(false); };
+  return (
+    <Marco titulo={titulo} ancho="max-w-3xl" onClose={onCerrar}>
+      {aviso && <p className="text-sm text-gray-700 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2">{aviso}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm font-semibold text-gray-700">¿Para qué cliente se clasifica <b className="font-mono">{lote}</b>?</span>
+        <input value={filtro} onChange={e => setFiltro(e.target.value)} placeholder="Buscar cliente o pedido…"
+          className="ml-auto w-full sm:w-64 border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+      </div>
+      {clientes.length === 0 ? (
+        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          No hay pedidos activos. Ponga un pedido en Proceso (Pedidos) para poder escoger el cliente.</p>
+      ) : (
+        <div className="grid gap-1.5 sm:grid-cols-2 max-h-72 overflow-y-auto pr-1">
+          {lista.map(c => {
+            const sel = cliente === String(c.Codigo);
+            const pedidos = c.Pedidos.map(x => `${x.CodigoPedido}${x.Descripcion ? ` ${x.Descripcion}` : ""}`).join(" · ");
+            return (
+              <button key={c.Codigo} type="button" onClick={() => setCliente(String(c.Codigo))} title={`${c.RazonSocial} — ${pedidos}`}
+                className={`flex min-w-0 items-baseline gap-2 rounded-md border px-3 py-2.5 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                  sel ? "border-blue-600 bg-blue-50 ring-1 ring-blue-600" : "border-gray-200 hover:border-blue-300 hover:bg-gray-50"}`}>
+                <span className={`shrink-0 text-sm font-semibold ${sel ? "text-blue-800" : "text-gray-800"}`}>{c.RazonSocial}</span>
+                <span className="min-w-0 truncate text-xs text-gray-500">{pedidos}</span>
+              </button>
+            );
+          })}
+          {lista.length === 0 && <p className="text-sm text-gray-400 px-1 py-2">Ningún pedido activo coincide con "{filtro}".</p>}
+        </div>
+      )}
+      <Botones onCancelar={onCerrar} onAceptar={confirmar} ocupado={ocupado}
+        deshabilitado={!cliente || (actual != null && Number(cliente) === Number(actual))}
+        texto={!cliente ? "Escoja el cliente" : actual != null && Number(cliente) === Number(actual) ? "Es el mismo cliente" : texto(nombre)} />
+    </Marco>
+  );
+}
+
 function ModalUnir({ lote, lotes, onConfirmar, onCerrar }) {
   const candidatos = lotes.filter(x => x.Clase === lote.Clase && claveLote(x) !== claveLote(lote));
   const [sel, setSel] = useState(() => new Set());
@@ -222,6 +274,15 @@ function ModalUnir({ lote, lotes, onConfirmar, onCerrar }) {
           </label>
         ))}
       </div>
+      {(() => {
+        // Queda con el cliente del lote al que se unen (o el primero que tenga), como el backend.
+        const conCliente = escogidos.filter(x => x.Cliente);
+        const distintos = [...new Set(conCliente.map(x => x.Cliente))];
+        if (escogidos.length < 2 || distintos.length < 2) return null;
+        const queda = (escogidos.find(x => x.Lote === (fijo ?? "") && x.Cliente) ?? conCliente[0]).Cliente;
+        return <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          Los lotes son de clientes distintos ({distintos.join(", ")}): el lote unido queda para <b>{queda}</b>. Se puede cambiar después con "Cliente…".</p>;
+      })()}
       {escogidos.length > 1 && (activos.length > 1
         ? <p className="text-sm text-red-600 font-semibold">{activos.map(x => x.Lote).join(" y ")} ya se clasifican por separado: no se pueden unir.</p>
         : fijo
@@ -525,6 +586,7 @@ function ContenidoCuadre({ c, tol }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-x-8 gap-y-1 px-4 py-2 text-[13px]" style={{ background: C.hielo, color: C.marea }}>
+          <div><span className="opacity-70">Cliente:</span> <b>{c.Cliente ?? "—"}</b></div>
           {c.TerminadoPor && <div><span className="opacity-70">Terminó:</span> <b>{c.TerminadoPor}</b></div>}
           {c.Origenes.length > 1 && <div><span className="opacity-70">Unido:</span> <b className="font-mono">{c.Origenes.join(" + ")}</b></div>}
           <div><span className="opacity-70">Venía como:</span> <b>{c.TallaEtiqueta.map(t => tallaTxt(t.Talla, t.Descripcion)).join(", ") || "—"}</b></div>
@@ -572,7 +634,7 @@ function ContenidoCuadre({ c, tol }) {
         <div className="break-inside-avoid pt-3">
           <TituloSeccion extra={`${c.Termos.length} termo${c.Termos.length !== 1 ? "s" : ""}`}>Termos</TituloSeccion>
           <table className="w-full">
-            <Cabeza><th className={TH}>Termo</th><th className={TH}>Talla</th><th className={`${TH} text-right`}>Kg</th><th className={`${TH} pl-4`}>Destino</th><th className={TH}>Mandado</th></Cabeza>
+            <Cabeza><th className={TH}>Termo</th><th className={TH}>Talla</th><th className={`${TH} text-right`}>Kg</th><th className={`${TH} pl-4`}>Destino</th><th className={TH}>Cliente</th><th className={TH}>Mandado</th></Cabeza>
             <tbody>
               {c.Termos.map((t, i) => (
                 <tr key={t.TermoId} style={zebra(i)}>
@@ -580,6 +642,7 @@ function ContenidoCuadre({ c, tol }) {
                   <td className={TD}>{t.Talla ? tallaTxt(t.Talla, t.DescripcionTalla) : <span style={{ color: C.ambar }}>sin talla</span>}</td>
                   <td className={`${TD} text-right font-semibold tabular-nums`}>{fmtNum(t.Kg)}</td>
                   <td className={`${TD} pl-4`}>{t.Estado === "Mandado" ? t.NombreDestino : <span style={{ color: C.ambar }}>abierto</span>}</td>
+                  <td className={TD}>{t.Cliente ?? "—"}</td>
                   <td className={`${TD} tabular-nums text-slate-500`}>{t.MandadoEn ? `${fmtDia(t.MandadoEn)} ${hora(t.MandadoEn)}` : "—"}</td>
                 </tr>))}
             </tbody>
@@ -691,7 +754,8 @@ function ContenidoReporteDia({ r, fecha }) {
                 <Fragment key={l.LoteId}>
                   {l.Tallas.map((t, i) => (
                     <tr key={t.Talla} className="break-inside-avoid" style={i === 0 ? { borderTop: `1px solid ${C.gris}` } : zebra(i)}>
-                      <td className={TD}>{i === 0 && <><span className="font-mono font-semibold">{l.Lote}</span> <span className="text-[10px] text-slate-500">{l.DescripcionClase}</span></>}</td>
+                      <td className={TD}>{i === 0 && <><span className="font-mono font-semibold">{l.Lote}</span> <span className="text-[10px] text-slate-500">{l.DescripcionClase}</span>
+                        {l.Clientes && <div className="text-[11px] font-semibold" style={{ color: C.marea }}>{l.Clientes}</div>}</>}</td>
                       <td className={TD}>{tallaTxt(t.Talla, t.Descripcion)}</td><td className={`${TD} text-right tabular-nums`}>{t.Termos}</td>
                       <td className={`${TD} text-right tabular-nums`}>{fmtNum(t.Kg)}</td><td className={`${TD} text-right tabular-nums`}>{fmtNum(t.Pct, 1)} %</td>
                       <td className={`${TD} pl-4 text-slate-600`}>{t.Destinos}</td>
@@ -703,6 +767,19 @@ function ContenidoReporteDia({ r, fecha }) {
                 </Fragment>
               ))}
               {!r.PorLote.length && <tr><td colSpan={6} className="py-2 text-center text-slate-400">Ese día no se mandó ningún termo</td></tr>}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="break-inside-avoid py-3">
+          <TituloSeccion>Por cliente</TituloSeccion>
+          <table className="w-full">
+            <Cabeza><th className={TH}>Cliente</th><th className={TH}>Lotes</th><th className={`${TH} text-right`}>Termos</th><th className={`${TH} text-right`}>Kg</th></Cabeza>
+            <tbody>
+              {(r.PorCliente ?? []).map((c, i) => (
+                <tr key={c.Cliente} style={zebra(i)}><td className={`${TD} font-semibold`}>{c.Cliente}</td><td className={`${TD} font-mono text-slate-600`}>{c.Lotes}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{c.Termos}</td><td className={`${TD} text-right font-semibold tabular-nums`}>{fmtNum(c.Kg)}</td></tr>))}
+              {!(r.PorCliente ?? []).length && <tr><td colSpan={4} className="py-2 text-center text-slate-400">—</td></tr>}
             </tbody>
           </table>
         </div>
@@ -986,12 +1063,22 @@ export default function ClasificadoColaPage() {
   // Tomar un termo del piso: completo, entra al lote sin clasificar. Si el lote todavía no tiene termos
   // abiertos, de una vez pide el primero (uno por talla).
   const refPesando = useRef(null);
-  const tomarTermo = async (l, f) => {
-    if (!(await pedirConfirmacion(`¿Tomar el termo ${f.Termo ?? "sin número"} de ${f.Lote} (${fmtNum(f.Kg)} kg)? Se toma completo y queda para clasificar en el lote.`,
-      { textoConfirmar: "Sí, tomarlo" }))) return;
-    const d = await enviar(`${API}/tomar`, "POST", { LoteId: l.LoteId, Lote: l.Lote, Clase: l.Clase,
+  // El primer termo de un lote pide el cliente (obligatorio); con cliente ya escogido, solo se confirma.
+  const hacerToma = async (l, f, cliente) => {
+    const d = await enviar(`${API}/tomar`, "POST", { LoteId: l.LoteId, Lote: l.Lote, Clase: l.Clase, ClienteCodigo: cliente ?? undefined,
       Lineas: [{ RemisionId: f.RemisionId, Lote: f.Lote, Clase: f.Clase, Talla: f.Talla, FechaLote: f.FechaLote, Kg: f.Kg, Termo: f.Termo }] });
-    if (bien(d) && !l.Termos.length) setModal({ tipo: "nuevo", loteId: d.LoteId });
+    if (!bien(d)) return false;
+    if (!l.Termos.length) setModal({ tipo: "nuevo", loteId: d.LoteId }); else setModal(null);
+    return true;
+  };
+  const tomarTermo = async (l, f) => {
+    if (l.ClienteCodigo == null) { setModal({ tipo: "clienteTomar", lote: l, fila: f }); return; }
+    if (!(await pedirConfirmacion(`¿Tomar el termo ${f.Termo ?? "sin número"} de ${f.Lote} (${fmtNum(f.Kg)} kg) para ${l.Cliente}? Se toma completo y queda para clasificar en el lote.`,
+      { textoConfirmar: "Sí, tomarlo" }))) return;
+    await hacerToma(l, f);
+  };
+  const cambiarCliente = async (cliente) => {
+    if (bien(await enviar(`${API}/lotes/${modal.lote.LoteId}/cliente`, "PUT", { ClienteCodigo: cliente }))) setModal(null);
   };
   const abrirTermo = async (datos) => {
     const d = await enviar(`${API}/termos`, "POST", datos);
@@ -1055,7 +1142,7 @@ export default function ClasificadoColaPage() {
       detalle: x.Termos ? `termo ${x.Termos}` : "", kg: x.Kg,
       accion: abiertoYEdita(x) ? ["Quitar", () => quitarToma(x)] : null })),
     ...tab.Mandados.map(t => ({ k: `m${t.TermoId}`, hora: t.MandadoEn, que: `Termo ${t.NumeroTermo} → ${t.NombreDestino}`, fila: "", lote: t.Lote,
-      detalle: tallaTxt(t.Talla, t.DescripcionTalla), kg: t.Kg, accion: abiertoYEdita(t) ? ["Regresar", () => regresar(t)] : null })),
+      detalle: `${tallaTxt(t.Talla, t.DescripcionTalla)}${t.Cliente ? ` · ${t.Cliente}` : ""}`, kg: t.Kg, accion: abiertoYEdita(t) ? ["Regresar", () => regresar(t)] : null })),
     ...tab.Bajados.map(x => ({ k: `b${x.Grupo}`, hora: x.FechaHora, que: "Bajado al piso", fila: "text-amber-900 bg-amber-50/40", lote: x.Lote,
       detalle: x.Termos ? `queda en el termo ${x.Termos}` : "", kg: x.Kg, accion: abiertoYEdita(x) ? ["Quitar", () => quitarBajado(x)] : null })),
     ...(tab.MandadosPiso ?? []).map(x => ({ k: `p${x.MovimientoId}`, hora: x.FechaHora, que: `Sin clasificar → ${x.NombreDestino ?? x.BodegaDestino}`,
@@ -1107,10 +1194,11 @@ export default function ClasificadoColaPage() {
                 const abierto = l.LoteId === loteAbiertoId;
                 const tarjeta = (
                   <button onClick={() => verLote(l)} title={abierto ? "Cerrar el lote" : "Ver los termos del lote"}
-                    className="relative overflow-hidden text-left rounded-lg bg-slate-800 text-white pl-4 pr-3 py-2 w-48 min-h-[5.5rem] hover:bg-slate-700">
+                    className="relative overflow-hidden text-left rounded-lg bg-slate-800 text-white pl-4 pr-3 py-2 w-48 min-h-[6.5rem] hover:bg-slate-700">
                     <span className={`absolute left-0 top-0 bottom-0 w-2 ${colorDe(l.Lote).raya}`} />
                     <span className="block font-mono font-bold text-base pr-8 truncate" title={l.Lote}>{l.Lote}</span>
                     <span className="block text-xs text-slate-300">{l.Clase} · {plural(l.Termos.length, "termo", "termos")}</span>
+                    <span className={`block text-xs font-semibold truncate ${l.Cliente ? "text-violet-200" : "text-red-300"}`} title={l.Cliente ?? "Sin cliente"}>{l.Cliente ?? "sin cliente"}</span>
                     <span className="block text-sm font-bold text-amber-300">{fmtNum(l.EnTermos)} kg</span>
                     <span className={`block text-[11px] ${l.SinClasificar < -0.005 ? "text-red-300 font-semibold" : "text-slate-400"}`}>sin clasificar {fmtNum(l.SinClasificar)}</span>
                     <span className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center text-lg font-bold leading-none ${abierto ? "bg-white text-slate-800" : "bg-slate-600 text-white"}`}>{abierto ? "−" : "+"}</span>
@@ -1176,6 +1264,9 @@ export default function ClasificadoColaPage() {
                       </button>
                     ) : <p className="font-mono text-lg font-bold"><span className={`px-2 py-0.5 rounded-md ${colorDe(l.Lote).codigo}`}>{l.Lote}</span></p>}
                     <p className="text-xs text-gray-500" title={l.Clase}>{l.DescripcionClase}</p>
+                    {l.LoteId && (l.Cliente
+                      ? <p className="text-sm font-semibold text-violet-800 mt-0.5 truncate" title="Cliente del lote">{l.Cliente}</p>
+                      : <p className="text-sm font-semibold text-red-700 mt-0.5">Sin cliente</p>)}
                     {/* Código del día de proceso, como Destajo (17 dic 2026): de qué lote viene, o con cuál sale al tomarlo. */}
                     {l.LoteId && l.Origenes.length === 1 && l.Origenes[0] !== l.Lote && (
                       <p className="text-xs text-gray-500 mt-0.5">de <span className="font-mono">{l.Origenes[0]}</span></p>
@@ -1213,6 +1304,9 @@ export default function ClasificadoColaPage() {
                       <button onClick={() => setModal({ tipo: "bajar", lote: l })} className="px-3 py-2 text-sm border border-amber-500 text-amber-800 rounded-lg hover:bg-amber-50">Bajar al piso</button>
                       <button onClick={() => setModal({ tipo: "descarte", lote: l })} className="px-3 py-2 text-sm border border-red-300 text-red-700 rounded-lg hover:bg-red-50">Descarte</button>
                     </>}
+                    {puedeEditar && conLoteId(l) && <button onClick={() => setModal({ tipo: "cliente", lote: l })}
+                      className={`px-3 py-2 text-sm border rounded-lg ${l.ClienteCodigo == null ? "border-red-400 text-red-700 bg-red-50 hover:bg-red-100 font-semibold" : "border-violet-300 text-violet-800 hover:bg-violet-50"}`}>
+                      {l.ClienteCodigo == null ? "Escoger cliente" : "Cliente…"}</button>}
                     {puedeEditar && <button onClick={() => setModal({ tipo: "unir", lote: l })} className="px-3 py-2 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">Unir…</button>}
                     {conLoteId(l) && <button onClick={() => setModal({ tipo: "cuadre", loteId: l.LoteId })} className="px-3 py-2 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">Cuadre</button>}
                     {puedeCerrar && conLoteId(l) && <button onClick={() => setModal({ tipo: "terminar", lote: l })} className="px-3 py-2 text-sm bg-gray-800 text-white rounded-lg hover:bg-gray-900">Terminar lote</button>}
@@ -1301,7 +1395,16 @@ export default function ClasificadoColaPage() {
 
       {modal?.tipo === "numero" && <ModalNumero termo={modal.termo} onConfirmar={cambiarNumero} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "mandarPiso" && cat && <ModalMandarPiso fila={modal.fila} cat={cat} onConfirmar={mandarPiso} onCerrar={() => setModal(null)} />}
-      {modal?.tipo === "mandar" && cat && <ModalMandar termo={modal.termo} cat={cat} onConfirmar={mandar} onCerrar={() => setModal(null)} />}
+      {modal?.tipo === "mandar" && cat && <ModalMandar termo={modal.termo} cat={cat}
+        cliente={(tab?.Lotes ?? []).find(x => x.LoteId === modal.termo.LoteId)?.Cliente ?? null} onConfirmar={mandar} onCerrar={() => setModal(null)} />}
+      {modal?.tipo === "clienteTomar" && cat && <ModalCliente titulo={`Tomar el termo ${modal.fila.Termo ?? "sin número"}`} lote={modal.lote.LoteId ? modal.lote.Lote : (modal.lote.CodigoDelDia ?? modal.lote.Lote)}
+        clientes={cat.Clientes ?? []} actual={null}
+        aviso={<>Termo <b className="font-mono">{modal.fila.Termo ?? "sin número"}</b> de <b className="font-mono">{modal.fila.Lote}</b> · {fmtNum(modal.fila.Kg)} kg. Se toma completo; el cliente queda para todo el lote.</>}
+        texto={n => `Tomar para ${n}`} onConfirmar={c => hacerToma(modal.lote, modal.fila, c)} onCerrar={() => setModal(null)} />}
+      {modal?.tipo === "cliente" && cat && <ModalCliente titulo={`Cliente de ${modal.lote.Lote}`} lote={modal.lote.Lote}
+        clientes={cat.Clientes ?? []} actual={modal.lote.ClienteCodigo}
+        aviso={modal.lote.ClienteCodigo != null ? <>Ahora: <b>{modal.lote.Cliente}</b>. Lo que ya se mandó se queda con ese cliente; lo que se mande de aquí en adelante va con el nuevo.</> : null}
+        texto={n => `Cambiar a ${n}`} onConfirmar={cambiarCliente} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "unir" && <ModalUnir lote={modal.lote} lotes={tab?.Lotes ?? []} onConfirmar={unir} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "descarte" && <ModalDescarte lote={modal.lote} cat={cat} onConfirmar={descartar} onCerrar={() => setModal(null)} />}
       {modal?.tipo === "nuevo" && <ModalNuevoTermo lotes={lotesConId} loteId={modal.loteId} cat={cat} onConfirmar={abrirTermo} onCerrar={() => setModal(null)} />}

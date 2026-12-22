@@ -21,6 +21,9 @@ class Revertir extends Error {}
 try {
   await prisma.$transaction(async (tx: any) => {
     await tx.$executeRawUnsafe(`SET SESSION innodb_lock_wait_timeout = 10`);
+    // Cliente del lote (obligatorio desde el 22 dic 2026): cualquiera activo, la prueba se revierte.
+    const [cli]: any[] = await tx.$queryRawUnsafe(`SELECT Codigo FROM Clientes WHERE Estatus = 'Activo' ORDER BY Codigo LIMIT 1`);
+    const CLI = Number(cli.Codigo);
     const ingreso = (lote: string, termo: string, kg: number) => tx.$executeRawUnsafe(`
       INSERT INTO MovimientoPiso (Tipo, FechaProduccion, BodegaDestino, Lote, Clase, Talla, FechaLote, Peso, UM, PesoKg, NumeroTermo, Motivo, RegistradoPor)
       VALUES ('INGRESO', ?, 'CLASIFICADO_COLA', ?, 'D30', 321, '2026-12-01', ?, 'KG', ?, ?, 'fixture', ?)`, HOY, lote, kg, kg, termo, OP);
@@ -34,9 +37,9 @@ try {
     const lote = async (id: number) => (await C.tablero(tx, HOY)).Lotes.find((l: any) => l.LoteId === id);
 
     console.log("1. Tomar un termo del piso: completo y al lote, sin termo destino");
-    await falla(() => C.tomar(tx, { Lote: "ZZCLB01", Clase: "D30", Lineas: [linea("ZZCLB01", "A1", 60)], fecha: HOY, operador: OP }),
+    await falla(() => C.tomar(tx, { ClienteCodigo: CLI, Lote: "ZZCLB01", Clase: "D30", Lineas: [linea("ZZCLB01", "A1", 60)], fecha: HOY, operador: OP }),
       "se toma completo", "no toma una parte del termo (60 de 100)");
-    const a1 = await C.tomar(tx, { Lote: "ZZCLB01", Clase: "D30", Lineas: [linea("ZZCLB01", "A1", 100)], fecha: HOY, operador: OP });
+    const a1 = await C.tomar(tx, { ClienteCodigo: CLI, Lote: "ZZCLB01", Clase: "D30", Lineas: [linea("ZZCLB01", "A1", 100)], fecha: HOY, operador: OP });
     let l1 = await lote(a1.LoteId);
     check(a1.Kg === 100 && await piso("ZZCLB01") === 80 && l1?.SinClasificar === 100 && l1?.Termos.length === 0,
       "A1 (100 kg): al piso quedan 80; el lote tiene 100 sin clasificar y ningún termo");
@@ -57,7 +60,7 @@ try {
     await falla(() => C.agregarPeso(tx, zb2.TermoId, { Kg: 0.5, operador: OP }), "pasa del 2 %", "102.5 de 100: el lote no deja");
 
     console.log("3. Los termos a medio llenar se terminan con el siguiente termo del piso");
-    await C.tomar(tx, { LoteId: a1.LoteId, Lineas: [linea("ZZCLB01", "A2", 80)], fecha: HOY, operador: OP });
+    await C.tomar(tx, { ClienteCodigo: CLI, LoteId: a1.LoteId, Lineas: [linea("ZZCLB01", "A2", 80)], fecha: HOY, operador: OP });
     check(await piso("ZZCLB01") === 0, "A2 (80 kg) tomado: el piso de ZZCLB01 queda en 0");
     const p102 = await C.agregarPeso(tx, zb1.TermoId, { Kg: 60, operador: OP });
     const p55 = await C.agregarPeso(tx, zb2.TermoId, { Kg: 20, operador: OP });
@@ -68,7 +71,7 @@ try {
 
     console.log("4. Otro lote, quitar la toma y borrar termos");
     await falla(() => C.abrirTermo(tx, { Lote: "ZZCLB02", Clase: "D30", NumeroTermo: "ZB-4", Talla: 321, operador: OP }), "Tome primero", "sin tomar nada no se abre termo");
-    const b1 = await C.tomar(tx, { Lote: "ZZCLB02", Clase: "D30", Lineas: [linea("ZZCLB02", "B1", 50)], fecha: HOY, operador: OP });
+    const b1 = await C.tomar(tx, { ClienteCodigo: CLI, Lote: "ZZCLB02", Clase: "D30", Lineas: [linea("ZZCLB02", "B1", 50)], fecha: HOY, operador: OP });
     check(b1.LoteId !== a1.LoteId && await piso("ZZCLB02") === 0, "B1 entra a su propio lote");
     await falla(() => C.abrirTermo(tx, { LoteId: b1.LoteId, NumeroTermo: "ZB-1", Talla: 321, operador: OP }), "ya está abierto", "no abre otro ZB-1");
     const zb4 = await C.abrirTermo(tx, { LoteId: b1.LoteId, NumeroTermo: "ZB-4", Talla: 321, operador: OP });
