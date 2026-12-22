@@ -40,7 +40,15 @@ function sumarDias(ymd: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
-/** Días que cuentan de [desde, hasta): lunes a sábado en que la planta trabajó. */
+// Asuetos y paros de planta: NO cuentan como falta aunque vengan algunas áreas (con 20 o más marcando,
+// el día contaría para todos los demás). Fin de año 2026 (usuario, 22 dic): paro del 24 al 27 (el 27
+// vienen algunas áreas), se trabaja del 28 al 30, se descansa el 31 y se vuelve el 4 de enero.
+export const DIAS_NO_LABORABLES = new Set([
+  "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27",
+  "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03",
+]);
+
+/** Días que cuentan de [desde, hasta): lunes a sábado en que la planta trabajó, fuera de asuetos. */
 export async function diasQueCuentan(desde: string, hasta: string): Promise<string[]> {
   if (desde >= hasta) return [];
   const filas: any[] = await prisma.$queryRawUnsafe(`
@@ -49,7 +57,7 @@ export async function diasQueCuentan(desde: string, hasta: string): Promise<stri
      WHERE FechaHora >= ? AND FechaHora < ? AND Operador <> 'Sistema'
      GROUP BY Dia ORDER BY Dia`, desde, hasta);
   return filas
-    .filter(f => diaSemanaDe(f.Dia) !== "Domingo" && Number(f.Personas) >= MIN_PERSONAS_DIA)
+    .filter(f => diaSemanaDe(f.Dia) !== "Domingo" && !DIAS_NO_LABORABLES.has(f.Dia) && Number(f.Personas) >= MIN_PERSONAS_DIA)
     .map(f => f.Dia as string);
 }
 
