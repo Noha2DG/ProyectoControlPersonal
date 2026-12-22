@@ -1,12 +1,17 @@
-import { useState } from "react";
-import { useAuth } from "../context/AuthContext.jsx";
+import { useEffect, useState } from "react";
+import { useAuth, AVISO_SESION_VENCIDA } from "../context/AuthContext.jsx";
+
+// Si llegó aquí porque la API rechazó el token (AuthContext), se le dice por qué. La marca se borra en
+// un efecto (no aquí: en StrictMode el inicializador corre dos veces y la segunda ya no la vería).
+const avisoSesionVencida = () => (sessionStorage.getItem(AVISO_SESION_VENCIDA) ? "Su sesión venció. Vuelva a iniciar sesión." : "");
 import pacificGoldLogo from "../assets/pacific-gold-logo.png";
 import loginFondo from "../assets/login-fondo.jpg";
 
 export default function LoginPage() {
   const { login } = useAuth();
   const [form, setForm] = useState({ username: "", password: "" });
-  const [error, setError] = useState("");
+  const [error, setError] = useState(avisoSesionVencida);
+  useEffect(() => { sessionStorage.removeItem(AVISO_SESION_VENCIDA); }, []);
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
