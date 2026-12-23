@@ -750,6 +750,7 @@ function Produccion() {
       <div className="flex flex-wrap gap-2 mb-3">
         <Dato t="Personas" v={porPersona.length.toLocaleString("es-GT")} />
         <Dato t="Bandejas" v={tot.b.toLocaleString("es-GT")} />
+        {destino !== "LOCAL" && <DatoCarritos carritos={(datos?.carritos ?? []).filter(c => deDestino(c[1]) && c[2] !== "")} />}
         <Dato t="Libras" v={kg(tot.lb)} u="lb" />
         {variosProductos && productos.map(pr => <Dato key={pr} t={`Libras ${pr}`} v={kg(lbPorProducto[pr])} u="lb" />)}
         <div className="rounded-lg px-3 py-1.5 shadow-sm text-white min-w-[8.5rem]" style={{ background: AMBAR }}
@@ -906,6 +907,28 @@ const Dato = ({ t, v, u }) => (
     <div className="text-xl font-bold text-stone-800 tabular-nums leading-tight">{v}{u && <span className="ml-1 text-xs font-semibold text-stone-500">{u}</span>}</div>
   </div>
 );
+
+// Carritos trabajados (usuario, 23 dic 2026): números de carrito distintos con bandejas pesadas, por día
+// (filas de carritosPeso: [fecha, destino, carrito, bandejas, ...]). Venta local no pide carrito.
+// Un carrito lleno lleva BANDEJAS_POR_CARRITO. Con más, casi siempre son dos carritos anotados con el
+// mismo número (una báscula no cambió el número: 9 dic carrito 4 = 156 bandejas en 28 min); se avisa en
+// ámbar, sin cambiar el conteo, que es lo que se anotó en la báscula.
+const BANDEJAS_POR_CARRITO = 88;
+function DatoCarritos({ carritos }) {
+  const pasados = carritos.filter(c => c[3] > BANDEJAS_POR_CARRITO);
+  // Sin title: la app se usa en pantallas táctiles, donde no hay "pasar el mouse" (usuario, 23 dic 2026).
+  return (
+    <div className={`rounded-lg shadow-sm border-l-4 px-3 py-1.5 min-w-[6.5rem] ${pasados.length ? "bg-amber-50 border-amber-500" : "bg-white border-amber-200"}`}>
+      <div className="text-[10px] uppercase tracking-wider text-stone-500 font-semibold">Carritos</div>
+      <div className="text-xl font-bold text-stone-800 tabular-nums leading-tight">{carritos.length.toLocaleString("es-GT")}</div>
+      {pasados.length > 0 && (
+        <div className="text-[10px] font-semibold text-amber-700 leading-tight">
+          ▲ {pasados.length} con más de {BANDEJAS_POR_CARRITO}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Diferencia de libras contra el día anterior: ▲ verde si este día va arriba, ▼ rojo si va abajo, con el %.
 function DifLibras({ hoy, antes }) {
