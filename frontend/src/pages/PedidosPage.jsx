@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { EVENTO_ABRIR_PEDIDO, pedidoPendiente, olvidarPedidoPendiente } from "../utils/abrirPedido.js";
 import { fmtEntero, fmtNum } from "../utils/numero.js";
 import { authHeader, usePuede, useAuth } from "../context/AuthContext.jsx";
 import { useColWidths, useOrden, ordenarFilas, Th, Colgroup } from "../components/ResizableTh.jsx";
@@ -545,12 +546,22 @@ export default function PedidosPage() {
   const [ordenDet, alternarOrdenDet] = useOrden();
   const [ordenAv, alternarOrdenAv] = useOrden();
 
+  // Abrir un pedido en Avance pedido desde la campana de notificaciones (utils/abrirPedido.js): si la
+  // lista ya está, se selecciona en el acto; si no, al terminar de cargarla.
+  const pedidosRef = useRef([]);
+  const abrirAvanceRef = useRef(null);
+
   const fetchPedidos = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch("/api/pedidos", { headers: authHeader() });
       const data = await res.json();
-      if (Array.isArray(data)) setPedidos(data);
+      if (Array.isArray(data)) {
+        setPedidos(data);
+        pedidosRef.current = data;
+        const pendiente = pedidoPendiente();
+        if (pendiente) abrirAvanceRef.current?.(pendiente, data);
+      }
     } finally { setLoading(false); }
   }, []);
 
@@ -592,6 +603,21 @@ export default function PedidosPage() {
   }, []);
 
   const seleccionarPedido = (p) => { setPedidoSel(p); fetchDetalles(p.CodigoPedido); };
+
+  const abrirAvance = useCallback((codigo, lista) => {
+    const p = lista.find(x => x.CodigoPedido === codigo);
+    if (!p) return;
+    olvidarPedidoPendiente();
+    setPedidoSel(p);
+    fetchDetalles(p.CodigoPedido);
+    setVista("avance");
+  }, [fetchDetalles]);
+  useEffect(() => { abrirAvanceRef.current = abrirAvance; }, [abrirAvance]);
+  useEffect(() => {
+    const alPedir = (e) => abrirAvanceRef.current?.(e.detail, pedidosRef.current);
+    window.addEventListener(EVENTO_ABRIR_PEDIDO, alPedir);
+    return () => window.removeEventListener(EVENTO_ABRIR_PEDIDO, alPedir);
+  }, []);
 
   // El avance se recarga al entrar a la pestaña y al cambiar de pedido. Cuenta producto físico, que
   // se mueve todo el día por escaneo y despacho, así que se pide fresco en vez de cachearlo.

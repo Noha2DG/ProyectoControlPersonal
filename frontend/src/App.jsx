@@ -329,7 +329,8 @@ function Dashboard({ inicio }) {
     <div className="min-h-screen bg-gray-100 flex flex-col">
 
       {/* Header */}
-      <header className="bg-blue-800 text-white shadow-md z-10 shrink-0">
+      {/* z-40: el panel de la campana va dentro y debe quedar sobre los encabezados fijos de las tablas (hasta z-30); los modales (z-50+) siguen encima. */}
+      <header className="bg-blue-800 text-white shadow-md z-40 shrink-0">
         <div className="px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button onClick={() => setSidebarOpen(o => !o)}

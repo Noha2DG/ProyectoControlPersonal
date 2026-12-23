@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { authHeader } from "../context/AuthContext.jsx";
+import { pedirAvanceDePedido } from "../utils/abrirPedido.js";
 
 // Campana de notificaciones de la barra superior (usuario, 23 dic 2026). La ve todo el que tiene
 // sesión. Dos avisos, los arma GET /api/pedidos/notificaciones:
@@ -16,12 +17,28 @@ const fmtDia = (iso) => { if (!iso) return ""; const [a, m, d] = String(iso).sli
 const enDias = (n) => (n === 0 ? "hoy" : n === 1 ? "mañana" : n > 0 ? `en ${n} días` : n === -1 ? "venció ayer" : `venció hace ${-n} días`);
 const pct = (n) => (n == null ? "—" : `${n.toFixed(1)} %`);
 
+// Tema propio del panel (usuario, 23 dic 2026: "que se note diferente"): cabecera verde (distinta de la barra azul de
+// arriba; el índigo no se notaba), fondo gris azulado y cada aviso como tarjeta con borde de color según su estado.
 const ESTADO = {
-  Vencido:  { txt: "Vencido",  cls: "bg-red-100 text-red-700",       barra: "bg-red-500" },
-  Atrasado: { txt: "Atrasado", cls: "bg-red-100 text-red-700",       barra: "bg-red-500" },
-  AlDia:    { txt: "Al día",   cls: "bg-blue-100 text-blue-700",     barra: "bg-blue-500" },
-  Completo: { txt: "Completo", cls: "bg-green-100 text-green-700",   barra: "bg-green-600" },
+  Vencido:  { txt: "Vencido",  cls: "bg-red-600 text-white",       barra: "bg-red-500",   borde: "border-l-red-500" },
+  Atrasado: { txt: "Atrasado", cls: "bg-red-100 text-red-700",     barra: "bg-red-500",   borde: "border-l-red-500" },
+  AlDia:    { txt: "Al día",   cls: "bg-blue-100 text-blue-700",   barra: "bg-blue-500",  borde: "border-l-blue-500" },
+  Completo: { txt: "Completo", cls: "bg-green-100 text-green-700", barra: "bg-green-600", borde: "border-l-green-600" },
 };
+// Con onClick la tarjeta lleva al pedido, en la pestaña Avance (usuario, 23 dic 2026).
+const Tarjeta = ({ borde, onClick, children }) => (
+  <li onClick={onClick} title={onClick ? "Ver el avance del pedido" : undefined}
+    className={`bg-white rounded-lg border border-slate-200 border-l-4 ${borde} px-3 py-2 shadow-sm ${
+      onClick ? "cursor-pointer hover:bg-green-50 hover:border-green-300 transition" : ""}`}>
+    {children}
+  </li>
+);
+const TituloSeccion = ({ children, cuenta }) => (
+  <h4 className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-green-900 mb-1.5">
+    {children}
+    {cuenta > 0 && <span className="rounded-full bg-green-700 text-white text-[10px] px-1.5 leading-4">{cuenta}</span>}
+  </h4>
+);
 const alerta = (e) => e.Estado === "Atrasado" || e.Estado === "Vencido";
 
 const traer = () => fetch("/api/pedidos/notificaciones", { headers: authHeader() })
@@ -78,6 +95,8 @@ export default function CampanaNotificaciones({ usuario, onIrPedidos }) {
   };
 
   const ir = () => { setAbierto(false); onIrPedidos?.(); };
+  // Solo quien puede ver pedidos (onIrPedidos) puede abrir uno.
+  const abrirPedido = onIrPedidos ? (codigo) => { pedirAvanceDePedido(codigo); ir(); } : null;
 
   return (
     <div className="relative" ref={caja}>
@@ -95,32 +114,39 @@ export default function CampanaNotificaciones({ usuario, onIrPedidos }) {
       </button>
 
       {abierto && (
-        <div className="absolute right-0 mt-2 w-[22rem] max-w-[calc(100vw-1rem)] bg-white text-gray-800 rounded-xl shadow-2xl border border-gray-200 z-50 overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-gray-100 flex items-baseline justify-between">
+        <div className="absolute right-0 mt-2 w-[23rem] max-w-[calc(100vw-1rem)] bg-slate-100 text-gray-800 rounded-xl shadow-2xl ring-1 ring-green-900/25 z-50 overflow-hidden">
+          <div className="px-4 py-3 bg-green-700 text-white flex items-center gap-2">
+            <svg className="w-4 h-4 text-green-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0" />
+            </svg>
             <h3 className="text-sm font-semibold">Notificaciones</h3>
             {onIrPedidos && (
-              <button onClick={ir} className="text-xs text-blue-600 hover:underline">Ver pedidos</button>
+              <button onClick={ir} className="ml-auto text-xs font-medium text-green-800 bg-white hover:bg-green-50 rounded-md px-2.5 py-1 transition">Ver pedidos</button>
             )}
           </div>
-          <div className="max-h-[70vh] overflow-y-auto">
-            <section className="px-4 py-2">
-              <h4 className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">Entregas</h4>
+          <div className="max-h-[min(60vh,32rem)] overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:var(--color-green-700)_transparent]">
+            <section className="px-3 py-3">
+              <TituloSeccion cuenta={entregas.filter(alerta).length}>Entregas</TituloSeccion>
               {entregas.length === 0 ? (
                 <p className="text-xs text-gray-400 py-1">Ningún pedido en proceso tiene fecha de entrega.</p>
               ) : (
-                <ul className="divide-y divide-gray-100">
+                <ul className="space-y-2">
                   {entregas.map(e => {
                     const est = ESTADO[e.Estado] ?? ESTADO.AlDia;
                     return (
-                      <li key={e.CodigoPedido} className="py-2">
+                      <Tarjeta key={e.CodigoPedido} borde={est.borde} onClick={abrirPedido ? () => abrirPedido(e.CodigoPedido) : undefined}>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-gray-700">{e.CodigoPedido}</span>
-                          <span className={`text-[10px] font-semibold rounded-full px-2 py-0.5 ${est.cls}`}>{est.txt}</span>
-                          <span className={`ml-auto text-xs ${alerta(e) ? "text-red-700 font-semibold" : "text-gray-600"}`}>
+                          <span className="min-w-0 truncate text-sm font-bold text-gray-800" title={e.Cliente}>{e.Cliente}</span>
+                          <span className={`shrink-0 text-[10px] font-semibold rounded-full px-2 py-0.5 ${est.cls}`}>{est.txt}</span>
+                          {/* Atrasado o vencido: los días en rojo fuerte, que se note (usuario, 23 dic 2026). */}
+                          <span className={`ml-auto shrink-0 text-xs ${alerta(e) ? "bg-red-600 text-white font-bold rounded-full px-2 py-0.5 shadow-sm" : "text-gray-600"}`}>
                             {enDias(e.DiasFaltan)}
                           </span>
                         </div>
-                        <p className="text-xs text-gray-600 truncate" title={`${e.Descripcion} — ${e.Cliente}`}>{e.Descripcion} · {e.Cliente}</p>
+                        <p className="text-xs text-gray-600 truncate" title={`${e.CodigoPedido} — ${e.Descripcion}`}>
+                          <span className="font-mono font-semibold text-gray-700">{e.CodigoPedido}</span> · {e.Descripcion}
+                        </p>
                         <div className="mt-1 h-1.5 rounded-full bg-gray-200 overflow-hidden relative">
                           <div className={`h-full ${est.barra}`} style={{ width: `${Math.min(100, e.AvancePct ?? 0)}%` }} />
                           {e.EsperadoPct != null && (
@@ -132,33 +158,35 @@ export default function CampanaNotificaciones({ usuario, onIrPedidos }) {
                           Entrega {fmtDia(e.FechaEntrega)} · avance <b className="text-gray-700">{pct(e.AvancePct)}</b>
                           {e.EsperadoPct != null && <> · debería ir en {pct(e.EsperadoPct)}</>}
                         </p>
-                      </li>
+                      </Tarjeta>
                     );
                   })}
                 </ul>
               )}
             </section>
-            <section className="px-4 py-2 border-t border-gray-100">
-              <h4 className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">
-                Pedidos nuevos <span className="normal-case font-normal">(últimos {datos?.DiasNuevo ?? 7} días)</span>
-              </h4>
+            <section className="px-3 pb-3">
+              <TituloSeccion cuenta={nuevos.length}>
+                Pedidos nuevos <span className="normal-case font-normal text-slate-500">(últimos {datos?.DiasNuevo ?? 7} días)</span>
+              </TituloSeccion>
               {nuevos.length === 0 ? (
                 <p className="text-xs text-gray-400 py-1">No hay pedidos nuevos.</p>
               ) : (
-                <ul className="divide-y divide-gray-100">
+                <ul className="space-y-2">
                   {nuevos.map(n => (
-                    <li key={n.CodigoPedido} className="py-2">
+                    <Tarjeta key={n.CodigoPedido} borde="border-l-emerald-500" onClick={abrirPedido ? () => abrirPedido(n.CodigoPedido) : undefined}>
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-gray-700">{n.CodigoPedido}</span>
-                        <span className="ml-auto text-[11px] text-gray-500">{fmtDia(n.CreadoEn)} {String(n.CreadoEn ?? "").slice(11, 16)}</span>
+                        <span className="min-w-0 truncate text-sm font-bold text-gray-800" title={n.Cliente}>{n.Cliente}</span>
+                        <span className="shrink-0 text-[10px] font-semibold rounded-full px-2 py-0.5 bg-emerald-100 text-emerald-700">Nuevo</span>
+                        <span className="ml-auto shrink-0 text-[11px] text-gray-500">{fmtDia(n.CreadoEn)} {String(n.CreadoEn ?? "").slice(11, 16)}</span>
                       </div>
-                      <p className="text-xs text-gray-600 truncate" title={n.Descripcion}>{n.Descripcion}</p>
-                      <p className="text-[11px] text-gray-500 truncate">
-                        {n.Cliente}{n.Subcliente ? ` — ${n.Subcliente}` : ""}
-                        {n.CreadoPor ? ` · creado por ${n.CreadoPor}` : ""}
-                        {n.FechaEntrega ? ` · entrega ${fmtDia(n.FechaEntrega)}` : ""}
+                      <p className="text-xs text-gray-600 truncate" title={`${n.CodigoPedido} — ${n.Descripcion}`}>
+                        <span className="font-mono font-semibold text-gray-700">{n.CodigoPedido}</span> · {n.Descripcion}
                       </p>
-                    </li>
+                      <p className="text-[11px] text-gray-500 truncate">
+                        {[n.Subcliente, n.CreadoPor && `creado por ${n.CreadoPor}`, n.FechaEntrega && `entrega ${fmtDia(n.FechaEntrega)}`]
+                          .filter(Boolean).join(" · ")}
+                      </p>
+                    </Tarjeta>
                   ))}
                 </ul>
               )}

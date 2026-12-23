@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { EVENTO_ABRIR_PEDIDO } from "../utils/abrirPedido.js";
 import PedidosPage from "./PedidosPage.jsx";
 import ClientesPage from "./ClientesPage.jsx";
 
@@ -20,6 +21,13 @@ const TABS = [
 
 export default function PedidosClientesPage() {
   const [tab, setTab] = useState(TABS[0].key);
+  // Si piden abrir un pedido (campana de notificaciones) estando en Clientes, se vuelve a Proformas;
+  // PedidosPage lo toma de sessionStorage al montarse.
+  useEffect(() => {
+    const alPedir = () => setTab("pedidos");
+    window.addEventListener(EVENTO_ABRIR_PEDIDO, alPedir);
+    return () => window.removeEventListener(EVENTO_ABRIR_PEDIDO, alPedir);
+  }, []);
 
   return (
     <div>
