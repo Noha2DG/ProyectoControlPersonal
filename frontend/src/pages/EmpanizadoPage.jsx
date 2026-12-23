@@ -616,7 +616,6 @@ function Produccion() {
   const [hasta, setHasta] = useState(hoyGT());
   const [datos, setDatos] = useState(null);
   const [error, setError] = useState("");
-  const [abierta, setAbierta] = useState(null);
   const [buscar, setBuscar] = useState("");
   const [orden, setOrden] = useState("banda"); // "banda" | "ranking"
   const [verRanking, setVerRanking] = useState(false);
@@ -726,7 +725,7 @@ function Produccion() {
         </div>
         <div className="inline-flex rounded-xl border border-stone-300 bg-white p-1 text-sm" role="group" aria-label="Destino del reporte">
           {Object.entries(DESTINOS_REPORTE).map(([v, d]) => (
-            <button key={v} onClick={() => { setDestino(v); setAbierta(null); }} aria-pressed={destino === v}
+            <button key={v} onClick={() => setDestino(v)} aria-pressed={destino === v}
               className={`px-3 py-1.5 rounded-lg font-semibold transition flex items-center gap-2 ${destino === v ? "bg-amber-600 text-white" : "text-stone-600 hover:bg-stone-100"}`}>
               {d.titulo}
               <span className={`text-xs tabular-nums rounded-md px-1.5 ${destino === v ? "bg-white/20" : "bg-stone-100 text-stone-500"}`}>{cuenta[v].toLocaleString("es-GT")}</span>
@@ -823,13 +822,16 @@ function Produccion() {
               ))}
               <th className="px-3 py-3 text-right">{productos.length ? "Libras total" : "Libras"}</th>
               <th className="px-3 py-3 text-right" title="Libra válida ÷ horas: desde su entrada al área del día hasta cada bandeja, sin cafetería ni permisos (mismo cálculo que destajo). Rojo: menos de 4; verde: 4 o más.">Lb/hora</th>
-              <th className="px-3 py-3 text-center" title="Meta de Lb/hora por persona: Coco 8, Plano 7 (si hizo de los dos, cada uno pesa por sus libras). Verde: llegó a la meta.">Meta</th>
+              <th className="px-3 py-3 text-center">
+                Meta
+                <div className="text-[10px] font-normal normal-case tracking-normal text-stone-500">bandejas en 8 h</div>
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {visibles.map((p, i) => (
-              <FilaPersona key={p.Codigo} p={p} abierta={abierta === p.Codigo} onClick={() => setAbierta(a => (a === p.Codigo ? null : p.Codigo))}
-                puesto={esRanking ? p.Puesto : null} cols={cols} productos={productos} verProductos={verProductos}
+              <FilaPersona key={p.Codigo} p={p}
+                puesto={esRanking ? p.Puesto : null} productos={productos} verProductos={verProductos}
                 nuevaMesa={!esRanking && i > 0 && (p.MesaNombre ?? "") !== (visibles[i - 1].MesaNombre ?? "")} />
             ))}
             {datos && porPersona.length === 0 && <tr><td colSpan={cols} className="px-4 py-10 text-center text-gray-400">Sin bandejas pesadas en esas fechas</td></tr>}
@@ -1214,31 +1216,35 @@ const sinTildes = s => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").
 // YA REDONDEADO a 2 decimales: 3.998 se ve "4.00" y debe salir verde.
 const META_LBH = 4;
 
-// Meta en Lb/hora por persona (usuario, 18 dic 2026; antes era en bandejas del día): Plano 7, Coco 8.
-// Es un ritmo, así que no se multiplica por los días. Si hizo de los dos, cada producto pesa por sus
-// libras: avance = Σ libras × (Lb/hora del producto ÷ su meta) ÷ Σ libras, y la meta de la persona es
-// la que le toca por esa mezcla (Σ libras ÷ Σ libras/meta). Otros productos no tienen meta.
-const META_LBH_PRODUCTO = { Coco: 8, Plano: 7 };
+// Meta por persona en BANDEJAS de la jornada de 8 horas (usuario, 23 dic 2026): Coco 112, Plano 68.
+// Número directo en bandejas, sin pasar por libras. Historial: bandejas 112/68 (2 dic) → Lb/hora
+// Coco 8 / Plano 7 (18 dic) → otra vez bandejas del día (23 dic). Si hizo de los dos productos, cada
+// uno avanza por su parte (b/meta); en un rango de varios días la meta se multiplica por los días
+// trabajados. Otros productos no tienen meta.
+const META_BANDEJAS = { Coco: 112, Plano: 68 };
 function avanceMeta(p) {
-  let lb = 0, logro = 0, horasMeta = 0;
-  for (const [pr, meta] of Object.entries(META_LBH_PRODUCTO)) {
-    const l = p.LbPor?.[pr] ?? 0, r = p.LbHoraPor?.[pr];
-    if (!l || r == null) continue;
-    lb += l; logro += l * (r / meta); horasMeta += l / meta;
+  const dias = Math.max(1, p.Dias || 1);
+  let avance = 0, principal = null, hizo = false;
+  for (const [pr, meta] of Object.entries(META_BANDEJAS)) {
+    const b = p.BandejasPor?.[pr] ?? 0;
+    if (!b) continue;
+    hizo = true;
+    avance += b / (meta * dias);
+    if (!principal || b > (p.BandejasPor[principal] ?? 0)) principal = pr;
   }
-  if (!lb) return null;
-  const avance = logro / lb, meta = lb / horasMeta;
-  // Redondeado a 2 decimales como se ve la Lb/hora: 7.996 se ve "8.00" y cuenta como meta.
-  const faltan = Math.round(avance * meta * 100) / 100 >= Math.round(meta * 100) / 100 ? 0 : meta * (1 - avance);
-  return { avance, faltan, meta };
+  if (!hizo) return null;
+  // Lo que falta se dice en bandejas del producto que más hizo.
+  const faltan = avance >= 1 ? 0 : Math.ceil((1 - avance) * dias * META_BANDEJAS[principal]);
+  return { avance, faltan, principal, meta: META_BANDEJAS[principal] * dias };
 }
 
+// Sin title: la app se usa en pantallas táctiles (usuario, 23 dic 2026); lo que importa va a la vista.
 function CeldaMeta({ p }) {
   const m = avanceMeta(p);
   if (!m) return <td className="px-3 py-2 text-center text-gray-300">—</td>;
   const pct = Math.min(100, Math.round(m.avance * 100));
   if (m.faltan === 0) return (
-    <td className="px-3 py-2 text-center" title={`Llegó a la meta de ${m.meta.toFixed(2)} lb/hora (${Math.round(m.avance * 100)} %)`}>
+    <td className="px-3 py-2 text-center">
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2 py-0.5 text-xs font-bold whitespace-nowrap">
         <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -1248,18 +1254,20 @@ function CeldaMeta({ p }) {
     </td>
   );
   return (
-    <td className="px-3 py-2" title={`${pct} % de la meta de ${m.meta.toFixed(2)} lb/hora; le faltan ${m.faltan.toFixed(2)} lb/hora`}>
-      <div className="text-[11px] text-stone-500 text-right tabular-nums whitespace-nowrap">faltan {m.faltan.toFixed(2)} lb/h</div>
+    <td className="px-3 py-2">
+      <div className="text-[11px] text-stone-500 text-right tabular-nums whitespace-nowrap">
+        faltan {m.faltan.toLocaleString("es-GT")} band. {m.principal.toLowerCase()}
+      </div>
       <div className="h-1.5 rounded-full bg-stone-200 overflow-hidden"><div className="h-full bg-amber-500" style={{ width: `${pct}%` }} /></div>
     </td>
   );
 }
 
-function FilaPersona({ p, abierta, onClick, nuevaMesa, puesto = null, cols = 6, productos = [], verProductos = false }) {
+// Sin detalle al tocar la fila (usuario, 23 dic 2026: "no lo necesito").
+function FilaPersona({ p, nuevaMesa, puesto = null, productos = [], verProductos = false }) {
   const color = p.LbHora == null ? "" : Math.round(p.LbHora * 100) / 100 < META_LBH ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700";
   return (
-    <>
-      <tr onClick={onClick} className={`cursor-pointer hover:bg-amber-50 ${nuevaMesa ? "border-t-2 border-amber-200" : ""}`}>
+      <tr className={`hover:bg-amber-50 ${nuevaMesa ? "border-t-2 border-amber-200" : ""}`}>
         {puesto != null && (
           <td className="px-3 py-2 text-right">
             <span className={`inline-flex items-center justify-center min-w-[1.75rem] h-7 rounded-full px-1.5 text-xs font-extrabold tabular-nums ${puesto <= 3 ? "bg-amber-600 text-white" : "bg-stone-100 text-stone-700"}`}>{puesto}</span>
@@ -1293,19 +1301,5 @@ function FilaPersona({ p, abierta, onClick, nuevaMesa, puesto = null, cols = 6, 
         </td>
         <CeldaMeta p={p} />
       </tr>
-      {abierta && (
-        <tr><td colSpan={cols} className="bg-slate-50 px-6 py-2">
-          <table className="w-full text-xs">
-            <thead><tr className="text-gray-500 text-left"><th className="py-1">Fecha</th><th>Lote</th><th>Producto</th><th>Destino</th><th>Horario</th><th className="text-right">Bandejas</th><th className="text-right">Libras</th></tr></thead>
-            <tbody>
-              {p.filas.map((f, i) => (
-                <tr key={i}><td className="py-0.5">{f.Fecha}</td><td className="font-mono">{f.Lote}</td><td>{f.ClaseSalida} {f.DescripcionClaseSalida} · {f.DescripcionTalla}</td>
-                  <td>{DESTINO[f.Destino]?.txt ?? f.Destino}</td><td>{f.Primera}–{f.Ultima}</td><td className="text-right">{f.Bandejas}</td><td className="text-right">{kg(f.Kg * LB_POR_KG)}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </td></tr>
-      )}
-    </>
   );
 }
