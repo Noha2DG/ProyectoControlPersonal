@@ -31,6 +31,7 @@ import ImportacionesPage from "./pages/ImportacionesPage.jsx";
 import BasculasPage from "./pages/BasculasPage.jsx";
 import PesajeBasculaPage from "./pages/PesajeBasculaPage.jsx";
 import EmpleadosTable from "./components/EmpleadosTable.jsx";
+import AccesosRapidos from "./components/AccesosRapidos.jsx";
 import CampanaNotificaciones from "./components/CampanaNotificaciones.jsx";
 import BotonSalir from "./components/BotonSalir.jsx";
 import { exportarEmpleados } from "./utils/exportExcel.js";
@@ -330,8 +331,11 @@ function Dashboard({ inicio }) {
 
       {/* Header */}
       {/* z-40: el panel de la campana va dentro y debe quedar sobre los encabezados fijos de las tablas (hasta z-30); los modales (z-50+) siguen encima. */}
-      <header className="bg-blue-800 text-white shadow-md z-40 shrink-0">
-        <div className="px-4 py-3 flex items-center justify-between">
+      {/* overflow-x-clip: la barra nunca debe ser más ancha que la pantalla (estiraba la página y dejaba
+          una franja blanca a la derecha en teléfono acostado y tablet). Lo vertical sigue visible: los
+          paneles que bajan de la barra (campana, accesos) no se cortan. */}
+      <header className="bg-blue-800 text-white shadow-md z-40 shrink-0 overflow-x-clip">
+        <div className="px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <button onClick={() => setSidebarOpen(o => !o)}
               className="p-1.5 rounded-lg hover:bg-blue-600 transition" title="Menú">
@@ -345,61 +349,8 @@ function Dashboard({ inicio }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
-            {perm("kiosco", "ver") && (
-              <a href="#/kiosco" onClick={() => { window.location.hash = "#/kiosco"; }}
-                className="hidden sm:flex items-center gap-1.5 text-blue-200 hover:text-white text-xs border border-blue-200 px-2.5 py-1.5 rounded-lg transition">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                Kiosco E/S
-              </a>
-            )}
-            {perm("kiosco_areas", "ver") && (
-              <a href="#/transferencias" onClick={() => { window.location.hash = "#/transferencias"; }}
-                className="hidden sm:flex items-center gap-1.5 text-blue-200 hover:text-white text-xs border border-blue-200 px-2.5 py-1.5 rounded-lg transition">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
-                </svg>
-                Transferencias Áreas
-              </a>
-            )}
-            {perm("equipo", "ver") && (
-              <a href="#/equipo" onClick={() => { window.location.hash = "#/equipo"; }}
-                className="hidden sm:flex items-center gap-1.5 text-blue-200 hover:text-white text-xs border border-blue-200 px-2.5 py-1.5 rounded-lg transition">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                </svg>
-                Asignación Uniformes
-              </a>
-            )}
-            {perm("kiosco_destajo", "ver") && (
-              <a href="#/mi-produccion" onClick={() => { window.location.hash = "#/mi-produccion"; }}
-                className="hidden sm:flex items-center gap-1.5 text-blue-200 hover:text-white text-xs border border-blue-200 px-2.5 py-1.5 rounded-lg transition">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                </svg>
-                Mi Producción
-              </a>
-            )}
-            {perm("kiosco_ranking", "ver") && (
-              <a href="#/ranking-produccion" onClick={() => { window.location.hash = "#/ranking-produccion"; }}
-                className="hidden sm:flex items-center gap-1.5 text-blue-200 hover:text-white text-xs border border-blue-200 px-2.5 py-1.5 rounded-lg transition">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                </svg>
-                Ranking Producción
-              </a>
-            )}
-            {perm("pesaje_bascula", "usar") && (
-              <a href="#/pesaje" onClick={() => { window.location.hash = "#/pesaje"; }}
-                className="hidden sm:flex items-center gap-1.5 text-blue-200 hover:text-white text-xs border border-blue-200 px-2.5 py-1.5 rounded-lg transition">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 3v17.25M5.25 4.97c2.2-.31 4.47-.47 6.75-.47s4.55.16 6.75.47M5.25 4.97L2.6 15.7c.75.5 1.8.8 2.65.8s1.9-.3 2.65-.8L5.25 4.97zm13.5 0L16.1 15.7c.75.5 1.8.8 2.65.8s1.9-.3 2.65-.8L18.75 4.97zM8 20.25h8" />
-                </svg>
-                Pesaje en báscula
-              </a>
-            )}
+          <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+            <AccesosRapidos perm={perm} />
 
             <CampanaNotificaciones usuario={user?.username}
               onIrPedidos={perm("pedidos", "ver") ? () => seleccionarSeccion("pedidos") : undefined} />
