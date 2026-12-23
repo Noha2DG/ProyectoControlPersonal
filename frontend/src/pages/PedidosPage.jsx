@@ -129,6 +129,7 @@ function PedidoModal({ item, clientes, onSave, onClose }) {
     CodigoSubcliente: item?.CodigoSubcliente || "",
     Descripcion: item?.Descripcion || "",
     FechaInicio: item?.FechaInicio?.slice(0, 10) || "",
+    FechaEntrega: item?.FechaEntrega || "",
     Estatus: item?.Estatus || "Proceso",
     EsGeneral: item?.EsGeneral || false,
   });
@@ -180,6 +181,13 @@ function PedidoModal({ item, clientes, onSave, onClose }) {
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">Fecha Inicio</label>
             <input type="date" value={form.FechaInicio} onChange={set("FechaInicio")}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          {/* Próxima entrega (23 dic 2026): con ella la campana avisa a todos los días que faltan y si el
+              avance va atrasado. Opcional; no puede ser antes del inicio. */}
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Fecha de entrega</label>
+            <input type="date" value={form.FechaEntrega} min={form.FechaInicio || undefined} onChange={set("FechaEntrega")}
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
           </div>
           <div>
@@ -761,6 +769,10 @@ export default function PedidosPage() {
                       {p.EsGeneral && (
                         <span className="ml-2 inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700"
                           title="Pedido general: almacenaje sin cantidades planificadas">General</span>
+                      )}
+                      {p.FechaEntrega && (
+                        <span className="ml-2 inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700"
+                          title="Fecha de entrega">Entrega {p.FechaEntrega.split("-").reverse().join("/")}</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-center whitespace-nowrap">

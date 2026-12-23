@@ -31,6 +31,7 @@ import ImportacionesPage from "./pages/ImportacionesPage.jsx";
 import BasculasPage from "./pages/BasculasPage.jsx";
 import PesajeBasculaPage from "./pages/PesajeBasculaPage.jsx";
 import EmpleadosTable from "./components/EmpleadosTable.jsx";
+import CampanaNotificaciones from "./components/CampanaNotificaciones.jsx";
 import BotonSalir from "./components/BotonSalir.jsx";
 import { exportarEmpleados } from "./utils/exportExcel.js";
 import EmpleadoModal from "./components/EmpleadoModal.jsx";
@@ -399,6 +400,8 @@ function Dashboard({ inicio }) {
               </a>
             )}
 
+            <CampanaNotificaciones usuario={user?.username}
+              onIrPedidos={perm("pedidos", "ver") ? () => seleccionarSeccion("pedidos") : undefined} />
             <div className="hidden sm:block text-right">
               <p className="text-sm font-medium leading-none">{user?.nombre}</p>
               <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${badge.cls}`}>
