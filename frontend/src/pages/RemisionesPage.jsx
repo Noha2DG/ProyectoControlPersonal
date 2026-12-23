@@ -341,6 +341,12 @@ function ModalRemision({ remision, series, clientes, bodegas, empleados, onGuard
 // ── Figuras de las dos formas de cargar ───────────────────────────────────────────────────────────
 // El polín como capas apiladas y el master como una caja: en el andén se decide de un vistazo, sin
 // leer. El rótulo va igual debajo, la figura sola no basta para quien recién entra.
+const IconoPallet = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
+    <path strokeLinecap="round" strokeLinejoin="round"
+      d="M6.429 9.75L2.25 12l4.179 2.25m0-4.5l5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0l4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0l-5.571 3-5.571-3" />
+  </svg>
+);
 const IconoMaster = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} {...props}>
     <path strokeLinecap="round" strokeLinejoin="round"
@@ -547,8 +553,8 @@ function PanelRemision({ remisionId, onClose, onCambio }) {
   const [loading, setLoading] = useState(true);
   // Las dos formas de cargar producto se escanean, no se eligen de una lista: el operador tiene el
   // polín o la caja enfrente. null = ningún modal abierto.
-  // Sin escaneo por polín (usuario, 21 dic 2026): las cajas se cargan una por una.
-  const [escaneando, setEscaneando] = useState(null); // "master" | "quitar" | null
+  // Polín completo solo en envíos internos (usuario, 23 dic 2026); a cliente, caja por caja.
+  const [escaneando, setEscaneando] = useState(null); // "pallet" | "master" | "quitar" | null
   const [modalAnular, setModalAnular] = useState(false);
   const [quitarConfirmada, setQuitarConfirmada] = useState(null); // línea a quitar de una confirmada
   const [mostrarHoja, setMostrarHoja] = useState(false);
@@ -648,6 +654,20 @@ function PanelRemision({ remisionId, onClose, onCambio }) {
     const m = data.Master;
     const sufijoLinea = data.Linea != null ? ` · línea ${data.Linea}` : "";
     return `${m.Correlativo} — ${m.CodigoPedido} · ${m.NombreCliente} · ${m.DescripcionProceso} ${m.DescripcionTalla}${sufijoLinea}`;
+  };
+
+  const escanearPallet = async (codigo, linea) => {
+    const res = await fetch(`${API}/${remisionId}/agregar-pallet`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeader() },
+      body: JSON.stringify({ Codigo: codigo, Linea: linea }),
+    });
+    const data = await leerJSON(res);
+    if (!res.ok) throw new Error(data.error || "No se pudo agregar el polín");
+    await fetchDetalle();
+    onCambio?.();
+    const sufijoLinea = data.Linea != null ? ` en la línea ${data.Linea}` : "";
+    return `Polín ${data.PalletCodigo} — ${data.Agregados} master(s) agregados${sufijoLinea}`;
   };
 
   // "Quitar masters" escaneando (usuario, 21 dic 2026: como en Pallets). Solo en borrador: el
@@ -835,8 +855,10 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
                 {editable && (
                   // Dos tarjetas grandes: se usa en tablet en el andén, con guantes — el objetivo
                   // táctil importa más que el ahorro de espacio.
-                  <div className="mb-4 grid grid-cols-1 gap-3">
+                  <div className={`mb-4 grid gap-3 ${remision?.Destino === "Area" ? "grid-cols-2" : "grid-cols-1"}`}>
                     {[
+                      ...(remision?.Destino === "Area"
+                        ? [{ id: "pallet", label: "Pallet", sub: "escanear polín completo", Icono: IconoPallet }] : []),
                       { id: "master", label: "Master", sub: "escanear caja por caja", Icono: IconoMaster },
                     ].map(o => (
                       <button key={o.id} onClick={() => setEscaneando(o.id)}
@@ -1081,6 +1103,14 @@ Antes de confirmar, quita de la remisión las cajas que regresaron, por el corre
         </div>
       </div>
 
+      {escaneando === "pallet" && (
+        <ModalEscaneo titulo="Escanear polín" Icono={IconoPallet} pideLinea={remision?.PideLinea === true}
+          descripcion="Apunta el lector al QR de la hoja del polín. Entra completo, con todos sus masters."
+          placeholder="QR del polín (ej. T0012)"
+          infoLinea={pideLinea ? (n => textoDeLinea(remision?.Lineas, n)) : undefined}
+          infoTotal={pideLinea ? `Cargado hasta ahora: ${remision?.CantidadMasters ?? 0} masters · ${(remision?.PesoKg ?? 0).toFixed(2)} kg` : undefined}
+          onEscanear={escanearPallet} onCerrar={() => setEscaneando(null)} />
+      )}
       {escaneando === "master" && (
         <ModalEscaneo titulo="Escanear master" Icono={IconoMaster} pideLinea={remision?.PideLinea === true}
           descripcion="Apunta el lector al QR de la caja. El polín conserva su posición y las cajas que no se lleven."

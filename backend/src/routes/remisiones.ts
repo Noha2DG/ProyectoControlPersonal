@@ -998,6 +998,11 @@ export async function agregarPallet(
     throw new ErrorNegocio(400, "Se requiere el código escaneado del polín");
   }
   const remision = await exigirBorrador(tx, remisionId);
+  // Polín completo solo en traslados internos (Reempaque, Reproceso, Reetiquetado; usuario, 23 dic
+  // 2026). A un cliente las cajas se cargan una por una.
+  if (remision.DestinoSerie !== "Area") {
+    throw new ErrorNegocio(400, `La remisión ${remision.Folio} no es un envío interno: escanee las cajas una por una`);
+  }
   const linea = resolverLinea(remision, body.Linea);
 
   const palletRows: any[] = codigo
