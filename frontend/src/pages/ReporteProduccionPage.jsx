@@ -27,7 +27,9 @@ const POR_TALLA_GEN_COLS = Object.keys(POR_TALLA_GEN_COL_DEFAULTS);
 function rendimientoDe(salida, trabajadoRend) {
   return trabajadoRend > 0 ? (salida / trabajadoRend * 100) : 0;
 }
-const LBHORA_COL_DEFAULTS = { id: 100, nombre: 150, mesa: 110, area: 110, fecha: 130, clase: 160, talla: 190, lb: 90, horas: 90, lbhora: 90, pesadas: 90 };
+// area 150 (24 dic 2026): con 110 "PELADO Y DEVENADO" no cabía y se encimaba con la fecha; fecha baja
+// de 130 a 100 ("23/12/2026" ocupa ~80) para que la tabla no crezca.
+const LBHORA_COL_DEFAULTS = { id: 100, nombre: 150, mesa: 110, area: 150, fecha: 100, clase: 160, talla: 190, lb: 90, horas: 90, lbhora: 90, pesadas: 90 };
 const LBHORA_COLS = Object.keys(LBHORA_COL_DEFAULTS);
 // Áreas donde aplica mesa de pelado (quien pesa ahí sin mesa es Banda temporal) — mismo criterio que
 // backend/src/routes/mesas.ts. Se comparan por Nombre porque así llega el Área en porPersona.
@@ -1081,7 +1083,7 @@ export default function ReporteProduccionPage() {
                         <td className="px-2 py-1.5 font-mono text-gray-700 whitespace-nowrap">{f.IdEmpleado}</td>
                         <td className="px-2 py-1.5 text-gray-700"><div className="max-w-[9rem] truncate" title={f.Nombre}>{f.Nombre}</div></td>
                         {verMesas && <td className="px-2 py-1.5 text-gray-700"><div className="truncate">{f.Mesa || <span className="text-gray-300">—</span>}</div></td>}
-                        <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{f.Area || <span className="text-gray-300">—</span>}</td>
+                        <td className="px-2 py-1.5 text-gray-700"><div className="truncate">{f.Area || <span className="text-gray-300">—</span>}</div></td>
                         <td className="px-2 py-1.5 text-gray-600 whitespace-nowrap">{fechaCorta(f.Fecha)}</td>
                         <td className="px-2 py-1.5 text-gray-600"><div className="max-w-[10rem] truncate" title={f.Producto}>{f.Producto}</div></td>
                         <td className="px-2 py-1.5 text-gray-600 whitespace-nowrap">{f.DescripcionTalla}</td>
