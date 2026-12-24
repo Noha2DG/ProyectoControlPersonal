@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { diasPermiso } from "./permisos.js";
-import { AREAS_DESTAJO, LB_POR_KG } from "./destajo.js";
+import { LB_POR_KG } from "./destajo.js";
 
 export function exportarTransferencias(registros, fecha, permisos = []) {
   const detalle = registros.map(r => ({
@@ -285,28 +285,6 @@ export function exportarHojasLote(lotes, termosDe, desde, hasta) {
   XLSX.writeFile(wb, `ReporteLotes_${desde}_a_${hasta}.xlsx`);
 }
 
-export function exportarEficiencias(porPersona, desde, hasta) {
-  const personas = porPersona.map(p => ({
-    "Id Empleado":  p.IdEmpleado,
-    "Nombre":       p.Nombre,
-    "Área":         p.Area ?? "",
-    "Fecha":        p.FechaHora?.slice(0, 10),
-    "Hora":         p.FechaHora?.slice(11, 16),
-    "Lote":         p.Lote,
-    "Producto":     p.Producto,
-    "Talla":        p.Talla,
-    "Descripción Talla": p.DescripcionTalla,
-    "Kilos":        +p.Kilos.toFixed(2),
-  }));
-
-  const wb = XLSX.utils.book_new();
-  const wsPersonas = XLSX.utils.json_to_sheet(personas);
-  autoWidth(wsPersonas, personas);
-  XLSX.utils.book_append_sheet(wb, wsPersonas, "Eficiencias");
-
-  XLSX.writeFile(wb, `Eficiencias_${desde}_a_${hasta}.xlsx`);
-}
-
 // conMesa: solo quien tiene mesas.reporte recibe la columna (igual que en pantalla).
 export function exportarLbHora(filas, desde, hasta, conMesa = false) {
   const datos = filas.map(f => ({
@@ -350,25 +328,6 @@ export function exportarLbHoraPorTalla(filas, desde, hasta) {
   XLSX.utils.book_append_sheet(wb, ws, "Por Talla");
 
   XLSX.writeFile(wb, `LbHoraPorTalla_${desde}_a_${hasta}.xlsx`);
-}
-
-// areas: las columnas que se ven en pantalla (solo las áreas con libras en el rango).
-export function exportarLbPorPersona(filas, desde, hasta, areas = AREAS_DESTAJO) {
-  const datos = filas.map(f => ({
-    "Puesto":                     f.Puesto,
-    "Id Empleado":                f.IdEmpleado,
-    "Nombre":                     f.Nombre,
-    // Una columna por área de destajo, en el mismo orden que la tabla de la pantalla.
-    ...Object.fromEntries(areas.map(a => [`${a.etiqueta} (Lb)`, +f[a.lb].toFixed(2)])),
-    "Total (Lb)":                 +f.LbTotal.toFixed(2),
-  }));
-
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.json_to_sheet(datos);
-  autoWidth(ws, datos);
-  XLSX.utils.book_append_sheet(wb, ws, "Lb-Persona");
-
-  XLSX.writeFile(wb, `LbPorPersona_${desde}_a_${hasta}.xlsx`);
 }
 
 // El Excel lleva la ficha COMPLETA, no las ocho columnas que se ven en pantalla: la tabla está
