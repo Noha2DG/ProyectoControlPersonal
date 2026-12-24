@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.ts";
 import { requireAuth, requirePerm, tienePermiso, AuthRequest } from "../middleware/auth.ts";
+import { historicoDestajo } from "../lib/historicoDestajo.ts";
 import { sqlAjustesLote, rendimientoLote, rendimientosEntero, esEntero } from "../lib/destajoPiso.ts";
 const router = Router();
 
@@ -227,6 +228,13 @@ router.get("/produccion", requireAuth, requirePerm("destajo", "ver"), async (req
         AND (tr.FechaSalida IS NULL OR tr.FechaSalida >= ?)
     `, hasta, desde);
 
+    // ?solo=personas — "Producción por persona" de Destajo (24 dic 2026) solo necesita las pesadas por
+    // persona y las pausas sin paga: no se corren las otras once consultas (lotes, termos, tallas…).
+    if (req.query.solo === "personas") {
+      const [soloPersona, soloPausas] = await conLimite([pPersona, pPausas], MAX_CONSULTAS_REPORTE) as any[][];
+      return res.json({ desde, hasta, porPersona: numerizar(soloPersona, ["Talla", "Kilos"]), pausasNoPaga: soloPausas });
+    }
+
     // Fincas con lotes en el rango para el selector de Finca. Va SIN el filtro de finca a propósito:
     // si se filtrara, al elegir una finca el selector se quedaría solo con esa.
     const pFincas = () => prisma.$queryRawUnsafe(`
@@ -405,6 +413,21 @@ router.get("/produccion", requireAuth, requirePerm("destajo", "ver"), async (req
       totales: { ...totales, Pendiente: totales.PesoIngreso - totales.Bajado - totales.Descarte - totales.Procesado,
                  Rendimiento: totales.TrabajadoRend > 0 ? totales.Salida / totales.TrabajadoRend * 100 : 0 },
     });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/reportes/destajo-historico?desde&hasta — Análisis histórico de Destajo (24 dic 2026): días
+// cerrados, por día × área × persona × producto, ya calculados (lib/historicoDestajo.ts). Máx. 62 días.
+router.get("/destajo-historico", requireAuth, requirePerm("destajo", "ver"), async (req: Request, res: Response) => {
+  try {
+    const fecha = /^\d{4}-\d{2}-\d{2}$/;
+    const desde = String(req.query.desde ?? ""), hasta = String(req.query.hasta ?? "");
+    if (!fecha.test(desde) || !fecha.test(hasta)) return res.status(400).json({ error: "Fechas inválidas" });
+    if (desde > hasta) return res.status(400).json({ error: "La fecha inicial es posterior a la final" });
+    if ((Date.parse(hasta) - Date.parse(desde)) / 86400000 > 62) return res.status(400).json({ error: "Elija a lo sumo 62 días" });
+    res.json(await historicoDestajo(prisma, desde, hasta, tienePermiso(req as AuthRequest, "mesas", "reporte")));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

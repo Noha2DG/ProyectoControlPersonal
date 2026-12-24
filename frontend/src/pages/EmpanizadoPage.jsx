@@ -950,7 +950,8 @@ function DifLibras({ hoy, antes }) {
 // Histórico por hora (promedio de los últimos 20 días trabajados) solo en "Ver por hora", sin mínimo
 // ni máximo (usuario, 5 dic 2026);
 // la banda y la línea punteada en la gráfica se quitaron (usuario, 5 dic 2026).
-function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = null, enCurso = false }) {
+// También la usa Producción por persona de Destajo (components/ProduccionPersonaDestajo.jsx).
+export function RitmoDelDia({ bandejas, anterior = null, historico = null, productos = null, enCurso = false }) {
   // Día en curso: la hora en curso y el total se comparan contra el día anterior cortado al MISMO MINUTO
   // de la última bandeja (usuario, 7 dic 2026: comparar la hora a medias contra la hora completa de ayer
   // inflaba la diferencia). Día cerrado: días completos.

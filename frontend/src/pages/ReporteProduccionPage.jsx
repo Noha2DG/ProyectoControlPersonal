@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback, Fragment } from "react";
 import { createPortal } from "react-dom";
 import { authHeader, useAuth, usePuede } from "../context/AuthContext.jsx";
-import { exportarReporteGeneral, exportarReporteTermos, exportarHojasLote, exportarEficiencias, exportarLbHora, exportarLbHoraPorTalla, exportarLbPorPersona } from "../utils/exportExcel.js";
-import { useColWidths, useOrden, ordenarFilas, FiltroColumna, Th, Colgroup } from "../components/ResizableTh.jsx";
+import { exportarReporteGeneral, exportarReporteTermos, exportarHojasLote, exportarLbHora, exportarLbHoraPorTalla } from "../utils/exportExcel.js";
+import { useColWidths, useOrden, ordenarFilas, Th, Colgroup } from "../components/ResizableTh.jsx";
 import { fmtNum } from "../utils/numero.js";
 import HojaLote from "../components/HojaLote.jsx";
 import {
-  LB_POR_KG, MINIMO_BLOQUE_MINUTOS, AREAS_DESTAJO, calcularLbHora, agruparPorArea, agruparPorProductoTalla,
+  MINIMO_BLOQUE_MINUTOS, calcularLbHora, agruparPorArea, agruparPorProductoTalla,
   totalLbHora, resumenValidez,
 } from "../utils/destajo.js";
 
@@ -27,8 +27,6 @@ const POR_TALLA_GEN_COLS = Object.keys(POR_TALLA_GEN_COL_DEFAULTS);
 function rendimientoDe(salida, trabajadoRend) {
   return trabajadoRend > 0 ? (salida / trabajadoRend * 100) : 0;
 }
-const EFICIENCIAS_COL_DEFAULTS = { id: 100, nombre: 150, area: 110, fecha: 100, hora: 80, lote: 120, producto: 130, talla: 150, kilos: 100 };
-const EFICIENCIAS_COLS = Object.keys(EFICIENCIAS_COL_DEFAULTS);
 const LBHORA_COL_DEFAULTS = { id: 100, nombre: 150, mesa: 110, area: 110, fecha: 130, clase: 160, talla: 190, lb: 90, horas: 90, lbhora: 90, pesadas: 90 };
 const LBHORA_COLS = Object.keys(LBHORA_COL_DEFAULTS);
 // Áreas donde aplica mesa de pelado (quien pesa ahí sin mesa es Banda temporal) — mismo criterio que
@@ -42,13 +40,6 @@ const agruparPorAreaConMesa = p => {
 };
 const PORTALLA_COL_DEFAULTS = { expand: 24, productoTalla: 220, lbTotal: 100, lbHoraProm: 110, numPersonas: 100 };
 const PORTALLA_COLS = Object.keys(PORTALLA_COL_DEFAULTS);
-// Anchos pensados para que quepa el título completo de cada columna sin encimarse ("Pelado y
-// Devenado (Lb)" es el más largo) y para que en Nombre se lea al menos hasta el primer apellido.
-const LBPERSONA_COL_DEFAULTS = { puesto: 80, id: 120, nombre: 240, descabezado: 150, pelado: 190, pinchado: 190, reprocesoDescolado: 200, reprocesoCorte: 180, total: 110 };
-const LBPERSONA_COLS = Object.keys(LBPERSONA_COL_DEFAULTS);
-// Llave de columna (ancho ajustable) que le toca a cada área de destajo, en el mismo orden en que
-// AREAS_DESTAJO las lista — la tabla se arma recorriendo AREAS_DESTAJO, no columna por columna.
-const LBPERSONA_AREA_COL = { DU: "descabezado", DS: "pelado", DT: "pinchado", RD: "reprocesoDescolado", RC: "reprocesoCorte" };
 
 // Con zona explícita, igual que el resto de la app: sin ella el rango del reporte arranca en el
 // "hoy" del navegador, que no es el de la planta si alguien lo abre desde fuera de Guatemala.
@@ -59,21 +50,18 @@ const SUB_TABS = [
   { key: "general",     label: "Reporte General" },
   { key: "termos",      label: "Reporte Termos" },
   { key: "hojalote",    label: "Reporte x Lote" },
-  { key: "eficiencias", label: "Eficiencias" },
   { key: "lbhora",      label: "Lb/Hora" },
   { key: "portalla",    label: "Por Talla" },
-  { key: "lbpersona",   label: "Lb/Persona" },
 ];
 
-// Eficiencias, Lb/Hora, Por Talla y Lb/Persona son vistas por persona, no por lote de Materia Prima —
+// Lb/Hora y Por Talla son vistas por persona, no por lote de Materia Prima —
 // no tiene sentido mostrarles el resumen de Ingreso/Procesado/Pendiente/Rendimiento. Hoja de Lote
 // tampoco: ya trae su propia comparación Ingreso vs. Pelado dentro de la hoja.
-const SUB_TABS_SIN_TOTALES = ["eficiencias", "lbhora", "portalla", "lbpersona", "hojalote"];
-// Ninguna de estas cuatro usa Finca (son vistas por persona, no por lote/origen). Eficiencias
-// estaba fuera de la lista por descuido: mostraba el selector aunque la vista es por persona.
-const SUB_TABS_SIN_FINCA = ["eficiencias", "lbhora", "portalla", "lbpersona"];
-// Solo Lb/Hora y Por Talla filtran por Área — Lb/Persona siempre muestra Descabezado y
-// Pelado y Devenado lado a lado, así que un filtro de Área no tendría sentido ahí.
+// Eficiencias y Lb/Persona se quitaron (usuario, 24 dic 2026): las reemplaza Producción por persona.
+const SUB_TABS_SIN_TOTALES = ["lbhora", "portalla", "hojalote"];
+// Ninguna de estas dos usa Finca (son vistas por persona, no por lote/origen).
+const SUB_TABS_SIN_FINCA = ["lbhora", "portalla"];
+// Solo Lb/Hora y Por Talla filtran por Área.
 const SUB_TABS_CON_AREA = ["lbhora", "portalla"];
 
 // Una tasa calculada con pocas pesadas o poco tiempo válido puede ser real pero es más fácil que sea
@@ -143,46 +131,6 @@ function AvisoLbSinTiempo({ resumen }) {
     </div>
   );
 }
-
-// Solo libras acumuladas por persona en las áreas de destajo (ver AREAS_DESTAJO), sin hora ni tasa —
-// no usa calcularLbHora porque no necesita el cálculo de bloques/tiempo, solo sumar Kilos por Área.
-// Un pesaje con Área fuera de esa lista (o sin Área resuelta, ver project_destajo_area_familia_validacion
-// y el caso Susan Valeska/TUNEL) no entra en ninguna columna ni en el Total — es un caso raro y esta
-// vista solo tiene columna para las áreas de destajo.
-function calcularLbPorPersona(porPersona) {
-  const porEmpleado = new Map();
-  for (const p of porPersona) {
-    if (!porEmpleado.has(p.IdEmpleado)) {
-      porEmpleado.set(p.IdEmpleado, {
-        IdEmpleado: p.IdEmpleado, Nombre: p.Nombre,
-        ...Object.fromEntries(AREAS_DESTAJO.map(a => [a.lb, 0])),
-      });
-    }
-    const acc = porEmpleado.get(p.IdEmpleado);
-    const area = AREAS_DESTAJO.find(a => a.nombre === p.Area);
-    if (area) acc[area.lb] += p.Kilos * LB_POR_KG;
-  }
-  const filas = [...porEmpleado.values()]
-    .map(f => ({ ...f, LbTotal: AREAS_DESTAJO.reduce((s, a) => s + f[a.lb], 0) }))
-    .sort((a, b) => b.LbTotal - a.LbTotal);
-
-  // Semáforo por tercios de POSICIÓN (no de valor): siempre reparte verde/amarillo/rojo en
-  // proporciones iguales sin importar cuánto varíe el Total de un día a otro — no hay que retocar un
-  // umbral fijo de libras cada vez que cambia el volumen del día. El primer tercio (mejor Total) queda
-  // verde, el de en medio amarillo, el último rojo.
-  const n = filas.length;
-  const corte1 = Math.ceil(n / 3);
-  const corte2 = Math.ceil((n * 2) / 3);
-  return filas.map((f, i) => {
-    const puesto = i + 1;
-    const semaforo = puesto <= corte1 ? "verde" : puesto <= corte2 ? "amarillo" : "rojo";
-    return { ...f, Puesto: puesto, Semaforo: semaforo };
-  });
-}
-
-// Colores suaves (tono "-50", el más pálido de la escala) para no competir con el texto ni con el
-// resto de la tabla — es un fondo de fila, no una alerta que deba saltar a la vista.
-const FILA_SEMAFORO = { verde: "bg-green-50", amarillo: "bg-amber-50", rojo: "bg-red-50" };
 
 // Una talla que representa menos de esto del total de SU MISMO Producto (todas las tallas que salieron
 // de esa clasificación, no de todo lo procesado) es producción incidental — el tamaño chico o grande
@@ -507,22 +455,10 @@ export default function ReporteProduccionPage() {
   const [widthsPorTallaGen, startResizePorTallaGen] = useColWidths("reporte_por_talla_general", POR_TALLA_GEN_COL_DEFAULTS);
   const [ordenTallaGen, alternarOrdenTallaGen] = useOrden();
   const [tallaAbierta, setTallaAbierta] = useState(null);
-  const [widthsEficiencias, startResizeEficiencias] = useColWidths("reporte_eficiencias", EFICIENCIAS_COL_DEFAULTS);
-  const [ordenEfic, alternarOrdenEfic] = useOrden();
   const [ordenLbHora, alternarOrdenLbHora] = useOrden();
   const [ordenPortalla, alternarOrdenPortalla] = useOrden();
-  const [ordenLbPersona, alternarOrdenLbPersona] = useOrden();
-  const [personaEfic, setPersonaEfic] = useState("");
   const [widthsLbHora, startResizeLbHora] = useColWidths("reporte_lbhora", LBHORA_COL_DEFAULTS);
   const [widthsPortalla, startResizePortalla] = useColWidths("reporte_portalla", PORTALLA_COL_DEFAULTS);
-  // _v2 en la llave: los anchos guardados en localStorage se mezclan sobre los defaults, así que
-  // sin cambiar la llave quien ya tenía la tabla abierta seguiría con los anchos viejos (angostos).
-  const [widthsLbPersona, startResizeLbPersona] = useColWidths("reporte_lbpersona_v2", LBPERSONA_COL_DEFAULTS);
-  // Lb/Persona tiene pocas columnas y angostas: a pantalla completa la tabla quedaba estirada de
-  // borde a borde con huecos enormes. Se limita el bloque a la suma real de los anchos (que el
-  // usuario puede cambiar arrastrando) y se centra; si la pantalla es más angosta, encoge sola.
-  // +16 px por la barra de scroll vertical de la lista, para que no le robe ancho a las columnas.
-
   const buscar = useCallback(async () => {
     setLoading(true);
     try {
@@ -554,8 +490,8 @@ export default function ReporteProduccionPage() {
     if (loteFiltro && !lotesSelector.some(l => `${l.Lote}|${l.Clase}` === loteFiltro)) setLoteFiltro("");
   }, [reporte, subTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Solo actúa en las pestañas donde se VE el selector (General y Termos). En Lb/Hora, Por Talla,
-  // Eficiencias y Lb/Persona quedaba activo pero oculto, y además distorsiona: los bloques de tiempo
+  // Solo actúa en las pestañas donde se VE el selector (General y Termos). En Lb/Hora y Por Talla
+  // quedaba activo pero oculto, y además distorsiona: los bloques de tiempo
   // se miden entre pesadas consecutivas de la persona, y casi siempre alterna lotes en el día — al
   // quitarle las del otro lote, ese tiempo se le cargaba al lote elegido.
   const loteFiltroObj = loteFiltro && !SUB_TABS_SIN_FINCA.includes(subTab)
@@ -711,21 +647,7 @@ export default function ReporteProduccionPage() {
       },
     };
   };
-  const filasLbPersona = calcularLbPorPersona(datos?.porPersona ?? []);
-  // Acá sí cuadra sumar columna por columna: calcularLbPorPersona define LbTotal como la suma de
-  // las áreas de destajo, y cada persona aparece en una sola fila (agrupada por IdEmpleado), así
-  // que el total de la columna Total es también la suma de los tres totales de área.
-  const totalLbPersona = {
-    ...Object.fromEntries(AREAS_DESTAJO.map(a => [a.lb, filasLbPersona.reduce((t, f) => t + f[a.lb], 0)])),
-    LbTotal: filasLbPersona.reduce((t, f) => t + f.LbTotal, 0),
-    Personas: filasLbPersona.length,
-  };
-  // Solo las áreas que tuvieron libras en el rango: una columna entera de "—" solo estorba. Sin datos
-  // se dejan todas, para que la tabla vacía conserve su encabezado.
-  const areasLbPersona = filasLbPersona.length ? AREAS_DESTAJO.filter(a => totalLbPersona[a.lb] > 0) : AREAS_DESTAJO;
-  const colsLbPersona = LBPERSONA_COLS.filter(k =>
-    !Object.values(LBPERSONA_AREA_COL).includes(k) || areasLbPersona.some(a => LBPERSONA_AREA_COL[a.codigo] === k));
-  const anchoLbPersona = 16 + colsLbPersona.reduce((s, k) => s + (widthsLbPersona[k] ?? LBPERSONA_COL_DEFAULTS[k] ?? 0), 0);
+
 
 
   // El % de Talla se ordena por Procesado: es proporcional, y así no depende del redondeo.
@@ -743,35 +665,6 @@ export default function ReporteProduccionPage() {
     lbHoraProm: g => g.resumen.PromedioLbHora,
     numPersonas: g => g.resumen.NumPersonas,
   });
-  // Las columnas por área se arman recorriendo AREAS_DESTAJO, así que su mapa de orden también.
-  const lbPersonaOrdenadas = ordenarFilas(filasLbPersona, ordenLbPersona, {
-    puesto: f => f.Puesto, id: f => f.IdEmpleado, nombre: f => f.Nombre, total: f => f.LbTotal,
-    ...Object.fromEntries(AREAS_DESTAJO.map(a => [LBPERSONA_AREA_COL[a.codigo], f => f[a.lb]])),
-  });
-
-  // Eficiencias: una fila por pesada, así que la misma persona aparece decenas de veces. El filtro
-  // de la columna Nombre es para poder aislar a una sola sin exportar y filtrar en Excel.
-  const pesajes = datos?.porPersona ?? [];
-  const personasEfic = Object.values(pesajes.reduce((acc, p) => {
-    (acc[p.IdEmpleado] ??= { valor: p.IdEmpleado, etiqueta: `${p.Nombre} (${p.IdEmpleado})`, cuenta: 0 }).cuenta++;
-    return acc;
-  }, {})).sort((a, b) => a.etiqueta.localeCompare(b.etiqueta, "es"));
-  // Talla y Kilos se ordenan por su número, no por el texto que se pinta ("361 — 91/110").
-  const VALORES_EFIC = {
-    id:       p => p.IdEmpleado,
-    nombre:   p => p.Nombre,
-    area:     p => p.Area,
-    fecha:    p => p.FechaHora,                 // completo: a igual día, ordena por hora
-    hora:     p => p.FechaHora?.slice(11, 16),  // solo la hora del día, como se muestra
-    lote:     p => p.Lote,
-    producto: p => p.Producto,
-    talla:    p => p.Talla,
-    kilos:    p => p.Kilos,
-  };
-  const pesajesVisibles = ordenarFilas(
-    personaEfic ? pesajes.filter(p => p.IdEmpleado === personaEfic) : pesajes,
-    ordenEfic, VALORES_EFIC);
-
   // Solo para la hoja imprimible (Descargar PDF) — encabezado con el rango, filtros activos y sello de hora.
   const tituloSubTab = SUB_TABS.find(t => t.key === subTab)?.label ?? "";
   useEffect(() => {
@@ -844,10 +737,6 @@ export default function ReporteProduccionPage() {
     else if (subTab === "hojalote") exportarHojasLote(lotesParaImprimir, termosDeLote, desde, hasta);
     else if (subTab === "lbhora") exportarLbHora(filasLbHora, desde, hasta, verMesas);
     else if (subTab === "portalla") exportarLbHoraPorTalla(filasPorTalla, desde, hasta);
-    else if (subTab === "lbpersona") exportarLbPorPersona(filasLbPersona, desde, hasta, areasLbPersona);
-    // pesajesVisibles y no reporte.porPersona: el Excel debe traer lo que se está viendo, con el
-    // filtro de persona y el orden ya aplicados.
-    else exportarEficiencias(pesajesVisibles, desde, hasta);
   };
 
   return (
@@ -1159,59 +1048,6 @@ export default function ReporteProduccionPage() {
             </>
           )}
 
-          {/* ── Eficiencias ── */}
-          {subTab === "eficiencias" && (
-            <div>
-              <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                <h3 className="text-xs font-semibold text-gray-700">Pesajes por Persona</h3>
-                <span className="text-xs text-gray-500">{pesajesVisibles.length} pesada{pesajesVisibles.length !== 1 ? "s" : ""}</span>
-                {personaEfic && (
-                  <button onClick={() => setPersonaEfic("")}
-                    className="text-xs font-medium px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 hover:bg-blue-200 transition">
-                    {personasEfic.find(o => o.valor === personaEfic)?.etiqueta ?? personaEfic} &times;
-                  </button>
-                )}
-              </div>
-              <div className="bg-white rounded-lg shadow overflow-hidden overflow-x-auto max-h-[600px] overflow-y-auto">
-                <table className="w-full text-xs table-fixed">
-                  <Colgroup columns={EFICIENCIAS_COLS} widths={widthsEficiencias} />
-                  <thead>
-                    <tr className="bg-gray-100 text-gray-600 uppercase text-[10px] tracking-wider">
-                      <Th width={widthsEficiencias.id} onResizeStart={startResizeEficiencias("id")} sortKey="id" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-left whitespace-nowrap">Id Empleado</Th>
-                      <Th width={widthsEficiencias.nombre} onResizeStart={startResizeEficiencias("nombre")} sortKey="nombre" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-left"
-                        filtro={<FiltroColumna opciones={personasEfic} valor={personaEfic} onCambio={setPersonaEfic} etiqueta="Ver una sola persona" />}>Nombre</Th>
-                      <Th width={widthsEficiencias.area} onResizeStart={startResizeEficiencias("area")} sortKey="area" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-left whitespace-nowrap">Área</Th>
-                      <Th width={widthsEficiencias.fecha} onResizeStart={startResizeEficiencias("fecha")} sortKey="fecha" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-center whitespace-nowrap">Fecha</Th>
-                      <Th width={widthsEficiencias.hora} onResizeStart={startResizeEficiencias("hora")} sortKey="hora" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-center whitespace-nowrap">Hora</Th>
-                      <Th width={widthsEficiencias.lote} onResizeStart={startResizeEficiencias("lote")} sortKey="lote" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-left whitespace-nowrap">Lote</Th>
-                      <Th width={widthsEficiencias.producto} onResizeStart={startResizeEficiencias("producto")} sortKey="producto" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-left whitespace-nowrap">Producto</Th>
-                      <Th width={widthsEficiencias.talla} onResizeStart={startResizeEficiencias("talla")} sortKey="talla" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-left whitespace-nowrap">Talla</Th>
-                      <Th width={widthsEficiencias.kilos} onResizeStart={startResizeEficiencias("kilos")} sortKey="kilos" orden={ordenEfic} onOrdenar={alternarOrdenEfic} className="px-2 py-1.5 text-right whitespace-nowrap">Kilos</Th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {pesajesVisibles.map((p, i) => (
-                      <tr key={i} className="hover:bg-gray-50 transition">
-                        <td className="px-2 py-1.5 font-mono text-gray-700 whitespace-nowrap">{p.IdEmpleado}</td>
-                        <td className="px-2 py-1.5 text-gray-700"><div className="max-w-[9rem] truncate" title={p.Nombre}>{p.Nombre}</div></td>
-                        <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{p.Area || <span className="text-gray-300">—</span>}</td>
-                        <td className="px-2 py-1.5 text-center text-gray-600 whitespace-nowrap">{p.FechaHora?.slice(0, 10)}</td>
-                        <td className="px-2 py-1.5 text-center text-gray-600 whitespace-nowrap">{p.FechaHora?.slice(11, 16)}</td>
-                        <td className="px-2 py-1.5 font-mono text-gray-700 whitespace-nowrap">{p.Lote}</td>
-                        <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{p.Producto}</td>
-                        <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{p.Talla} — {p.DescripcionTalla}</td>
-                        <td className="px-2 py-1.5 text-right font-semibold text-blue-700 whitespace-nowrap">{fmtNum(p.Kilos)}</td>
-                      </tr>
-                    ))}
-                    {pesajesVisibles.length === 0 && (
-                      <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-400">{personaEfic ? "Esa persona no tiene pesadas en este rango" : "Sin datos en este rango de fechas"}</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
           {/* ── Lb/Hora ── */}
           {subTab === "lbhora" && (
             <div>
@@ -1340,73 +1176,6 @@ export default function ReporteProduccionPage() {
             </div>
           )}
 
-          {/* ── Lb/Persona ── */}
-          {subTab === "lbpersona" && (
-            <div className="mx-auto w-full" style={{ maxWidth: anchoLbPersona }}>
-              <h3 className="text-xs font-semibold text-gray-700 mb-1">
-                Libras por Persona — {areasLbPersona.map(a => a.etiqueta).join(", ")}
-              </h3>
-              <p className="text-xs text-gray-400 mb-2">
-                Libras acumuladas por persona en cada área (sin tasa ni horas), ordenado de mayor a menor por el total de todas.
-                {" "}Semáforo por tercios de posición en el ranking: <span className="px-1.5 py-0.5 rounded bg-green-50 border border-green-200">verde</span> = tercio superior,
-                {" "}<span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200">amarillo</span> = tercio medio,
-                {" "}<span className="px-1.5 py-0.5 rounded bg-red-50 border border-red-200">rojo</span> = tercio inferior — no un monto fijo de libras, para no tener que ajustarlo cada día según el volumen.
-              </p>
-              <div className="bg-white rounded-lg shadow overflow-hidden overflow-x-auto max-h-[600px] overflow-y-auto">
-                <table className="w-full text-xs table-fixed">
-                  <Colgroup columns={colsLbPersona} widths={widthsLbPersona} />
-                  <thead>
-                    <tr className="bg-gray-100 text-gray-600 uppercase text-[10px] tracking-wider">
-                      <Th width={widthsLbPersona.puesto} onResizeStart={startResizeLbPersona("puesto")} sortKey="puesto" orden={ordenLbPersona} onOrdenar={alternarOrdenLbPersona} className="px-2 py-1.5 text-center whitespace-nowrap">Puesto</Th>
-                      <Th width={widthsLbPersona.id} onResizeStart={startResizeLbPersona("id")} sortKey="id" orden={ordenLbPersona} onOrdenar={alternarOrdenLbPersona} className="px-2 py-1.5 text-left whitespace-nowrap">Id Empleado</Th>
-                      <Th width={widthsLbPersona.nombre} onResizeStart={startResizeLbPersona("nombre")} sortKey="nombre" orden={ordenLbPersona} onOrdenar={alternarOrdenLbPersona} className="px-2 py-1.5 text-left">Nombre</Th>
-                      {areasLbPersona.map(a => (
-                        <Th key={a.codigo} width={widthsLbPersona[LBPERSONA_AREA_COL[a.codigo]]}
-                          onResizeStart={startResizeLbPersona(LBPERSONA_AREA_COL[a.codigo])}
-                          sortKey={LBPERSONA_AREA_COL[a.codigo]} orden={ordenLbPersona} onOrdenar={alternarOrdenLbPersona}
-                          className="px-2 py-1.5 text-right whitespace-nowrap">{a.etiqueta} (Lb)</Th>
-                      ))}
-                      <Th width={widthsLbPersona.total} onResizeStart={startResizeLbPersona("total")} sortKey="total" orden={ordenLbPersona} onOrdenar={alternarOrdenLbPersona} className="px-2 py-1.5 text-right whitespace-nowrap">Total (Lb)</Th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {lbPersonaOrdenadas.map(f => (
-                      <tr key={f.IdEmpleado} className={`${FILA_SEMAFORO[f.Semaforo]} hover:brightness-95 transition`}>
-                        <td className="px-2 py-1.5 text-center text-gray-500 whitespace-nowrap">{f.Puesto}</td>
-                        <td className="px-2 py-1.5 font-mono text-gray-700 whitespace-nowrap">{f.IdEmpleado}</td>
-                        {/* sin max-w fijo: que el corte lo mande el ancho de la columna (ajustable) */}
-                        <td className="px-2 py-1.5 text-gray-700"><div className="truncate" title={f.Nombre}>{f.Nombre}</div></td>
-                        {areasLbPersona.map(a => (
-                          <td key={a.codigo} className="px-2 py-1.5 text-right text-gray-700 whitespace-nowrap">
-                            {f[a.lb] > 0 ? fmtNum(f[a.lb]) : <span className="text-gray-300">—</span>}
-                          </td>
-                        ))}
-                        <td className="px-2 py-1.5 text-right font-semibold text-blue-700 whitespace-nowrap">{fmtNum(f.LbTotal)}</td>
-                      </tr>
-                    ))}
-                    {filasLbPersona.length === 0 && (
-                      <tr><td colSpan={colsLbPersona.length} className="px-3 py-6 text-center text-gray-400">Sin datos en este rango de fechas</td></tr>
-                    )}
-                  </tbody>
-                  {filasLbPersona.length > 0 && (
-                    <tfoot>
-                      <tr className="bg-gray-200 font-bold border-t-2 border-gray-300">
-                        <td className="px-2 py-1.5 whitespace-nowrap" colSpan={3}>
-                          Total General <span className="font-normal text-gray-500">· {totalLbPersona.Personas} persona{totalLbPersona.Personas !== 1 ? "s" : ""}</span>
-                        </td>
-                        {areasLbPersona.map(a => (
-                          <td key={a.codigo} className="px-2 py-1.5 text-right whitespace-nowrap text-gray-900">
-                            {totalLbPersona[a.lb] > 0 ? fmtNum(totalLbPersona[a.lb]) : <span className="text-gray-400">—</span>}
-                          </td>
-                        ))}
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap text-blue-800">{fmtNum(totalLbPersona.LbTotal)}</td>
-                      </tr>
-                    </tfoot>
-                  )}
-                </table>
-              </div>
-            </div>
-          )}
         </>
       )}
     </div>
@@ -1586,39 +1355,6 @@ export default function ReporteProduccionPage() {
           })
         )}
 
-        {subTab === "eficiencias" && (
-          <table className="print-table w-full border-collapse text-[10px] leading-tight">
-            <thead>
-              <tr>
-                <th className="text-left font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Id</th>
-                <th className="text-left font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Nombre</th>
-                <th className="text-left font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Área</th>
-                <th className="text-center font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Fecha</th>
-                <th className="text-center font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Hora</th>
-                <th className="text-left font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Lote</th>
-                <th className="text-left font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Producto</th>
-                <th className="text-left font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Talla</th>
-                <th className="text-right font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Kilos</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(datos.porPersona ?? []).map((p, i) => (
-                <tr key={i} className="border-b border-gray-100">
-                  <td className="py-0.5 px-1 font-mono">{p.IdEmpleado}</td>
-                  <td className="py-0.5 px-1">{p.Nombre}</td>
-                  <td className="py-0.5 px-1">{p.Area || "—"}</td>
-                  <td className="py-0.5 px-1 text-center tabular-nums">{p.FechaHora?.slice(0, 10)}</td>
-                  <td className="py-0.5 px-1 text-center tabular-nums">{p.FechaHora?.slice(11, 16)}</td>
-                  <td className="py-0.5 px-1 font-mono">{p.Lote}</td>
-                  <td className="py-0.5 px-1">{p.Producto}</td>
-                  <td className="py-0.5 px-1">{p.Talla} — {p.DescripcionTalla}</td>
-                  <td className="py-0.5 px-1 text-right font-semibold tabular-nums">{fmtNum(p.Kilos)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-
         {subTab === "lbhora" && (() => {
           const total = totalLbHora(filasLbHora);
           return (
@@ -1691,35 +1427,6 @@ export default function ReporteProduccionPage() {
           </table>
         )}
 
-        {subTab === "lbpersona" && (
-          <table className="print-table w-full border-collapse text-[11px] leading-tight">
-            <thead>
-              <tr>
-                <th className="text-center font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Puesto</th>
-                <th className="text-left font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Id</th>
-                <th className="text-left font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Nombre</th>
-                {areasLbPersona.map(a => (
-                  <th key={a.codigo} className="text-right font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">{a.etiqueta} (Lb)</th>
-                ))}
-                <th className="text-right font-bold uppercase tracking-wider text-gray-400 border-b-2 border-slate-900 py-1 px-1">Total (Lb)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filasLbPersona.map(f => (
-                <tr key={f.IdEmpleado} className={`border-b border-gray-100 ${FILA_SEMAFORO[f.Semaforo]}`}
-                  style={{ WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
-                  <td className="py-0.5 px-1 text-center tabular-nums">{f.Puesto}</td>
-                  <td className="py-0.5 px-1 font-mono">{f.IdEmpleado}</td>
-                  <td className="py-0.5 px-1">{f.Nombre}</td>
-                  {areasLbPersona.map(a => (
-                    <td key={a.codigo} className="py-0.5 px-1 text-right tabular-nums">{f[a.lb] > 0 ? fmtNum(f[a.lb]) : "—"}</td>
-                  ))}
-                  <td className="py-0.5 px-1 text-right font-semibold tabular-nums">{fmtNum(f.LbTotal)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
       </div>,
       document.getElementById("print-root")
     )}

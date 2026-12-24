@@ -3,6 +3,8 @@ import MateriaPrimaPage from "./MateriaPrimaPage.jsx";
 import PesajePage from "./PesajePage.jsx";
 import ReporteProduccionPage from "./ReporteProduccionPage.jsx";
 import MesasHoyPage from "./MesasHoyPage.jsx";
+import ProduccionPersonaDestajo from "../components/ProduccionPersonaDestajo.jsx";
+import HistoricoDestajoModal from "../components/HistoricoDestajoModal.jsx";
 import { usePuede } from "../context/AuthContext.jsx";
 
 // "Por Mesa" pide `mesas.reporte`, no `destajo.ver`: la consultan supervisores que no necesariamente
@@ -12,6 +14,8 @@ const TABS = [
   { key: "pesaje", label: "Pesaje por Persona" },
   { key: "reporte", label: "Reporte" },
   { key: "porMesa", label: "Por Mesa", perm: ["mesas", "reporte"] },
+  // Como en Empanizado (usuario, 24 dic 2026). Pide destajo.ver, igual que Reporte.
+  { key: "produccionPersona", label: "Producción por persona" },
 ];
 
 const DIAS  = ["domingo","lunes","martes","miércoles","jueves","viernes","sábado"];
@@ -30,6 +34,8 @@ export default function DestajoPage({ tabInicial }) {
   const tabs = TABS.filter(t => (t.perm ? verMesas : verDestajo));
   const [tab, setTab] = useState(() => (tabs.some(t => t.key === tabInicial) ? tabInicial : tabs[0]?.key));
   const [fecha, setFecha] = useState(fechaLarga());
+  // Análisis histórico (24 dic 2026): botón a la par de las pestañas, como en Empanizado.
+  const [verHistorico, setVerHistorico] = useState(false);
 
   useEffect(() => {
     const id = setInterval(() => setFecha(fechaLarga()), 60000);
@@ -38,9 +44,13 @@ export default function DestajoPage({ tabInicial }) {
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-4 mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <h2 className="text-xl font-bold text-gray-800">Destajo — Materia Prima y Pesaje</h2>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
+          {verDestajo && (
+            <button onClick={() => setVerHistorico(true)}
+              className="px-4 py-2 rounded-lg bg-stone-800 text-white text-sm font-semibold hover:bg-stone-900 whitespace-nowrap">Análisis histórico</button>
+          )}
           <div className="flex gap-1 bg-gray-200 rounded-lg p-1 w-fit">
             {tabs.map(t => (
               <button key={t.key} onClick={() => setTab(t.key)}
@@ -61,6 +71,8 @@ export default function DestajoPage({ tabInicial }) {
       {tab === "pesaje" && verDestajo && <PesajePage />}
       {tab === "reporte" && verDestajo && <ReporteProduccionPage />}
       {tab === "porMesa" && verMesas && <MesasHoyPage />}
+      {tab === "produccionPersona" && verDestajo && <ProduccionPersonaDestajo />}
+      {verHistorico && <HistoricoDestajoModal onCerrar={() => setVerHistorico(false)} />}
     </div>
   );
 }
