@@ -7,6 +7,9 @@ import { pedirAvanceDePedido } from "../utils/abrirPedido.js";
 //   · Pedido nuevo: creado en los últimos 7 días.
 //   · Entrega: pedido en proceso con fecha de entrega, con los días que faltan y el avance real contra
 //     el que debería llevar a la fecha. Atrasado o vencido se pinta en rojo.
+//   · Despachado (29 dic 2026): pedido con cada línea al 100 % en remisiones confirmadas, SOLO el día de
+//     la confirmación que lo completó y mientras siga en Proceso (con 7 días se juntaban y se confundían
+//     con el pedido nuevo del mismo cliente). Ya no sale en Entregas. Cuenta una vez como no visto.
 // El número rojo cuenta lo que esta persona no ha visto: los pedidos nuevos una sola vez y las
 // entregas atrasadas o vencidas una vez por día (mientras sigan así, vuelven a contar al día siguiente).
 // Lo visto se guarda en este navegador, por usuario.
@@ -76,7 +79,9 @@ export default function CampanaNotificaciones({ usuario, onIrPedidos }) {
 
   const nuevos = datos?.Nuevos ?? [];
   const entregas = datos?.Entregas ?? [];
+  const despachados = datos?.Despachados ?? [];
   const llaves = [
+    ...despachados.map(d => `despachado|${d.CodigoPedido}|${d.Folio}`),
     ...nuevos.map(n => `nuevo|${n.CodigoPedido}`),
     ...entregas.filter(alerta).map(e => `entrega|${e.CodigoPedido}|${e.Estado}|${datos.Hoy}`),
   ];
@@ -126,10 +131,36 @@ export default function CampanaNotificaciones({ usuario, onIrPedidos }) {
             )}
           </div>
           <div className="max-h-[min(60vh,32rem)] overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:var(--color-green-700)_transparent]">
+            {despachados.length > 0 && (
+              <section className="px-3 pt-3">
+                <TituloSeccion cuenta={despachados.length}>
+                  Despachados <span className="normal-case font-normal text-slate-500">(hoy)</span>
+                </TituloSeccion>
+                <ul className="space-y-2">
+                  {despachados.map(d => (
+                    <Tarjeta key={d.CodigoPedido} borde="border-l-green-600" onClick={abrirPedido ? () => abrirPedido(d.CodigoPedido) : undefined}>
+                      <div className="flex items-center gap-2">
+                        {/* La descripción del pedido va de título (usuario, 29 dic 2026); el cliente, abajo. */}
+                        <span className="min-w-0 truncate text-sm font-bold text-gray-800">{d.Descripcion || d.Cliente}</span>
+                        <span className="shrink-0 text-[10px] font-semibold rounded-full px-2 py-0.5 bg-green-600 text-white">Despachado 100 %</span>
+                        <span className="ml-auto shrink-0 text-[11px] text-gray-500">{fmtDia(d.ConfirmadaEn)} {String(d.ConfirmadaEn ?? "").slice(11, 16)}</span>
+                      </div>
+                      <p className="text-xs text-gray-600 truncate">
+                        <span className="font-mono font-semibold text-gray-700">{d.CodigoPedido}</span> · {d.Cliente}
+                      </p>
+                      <p className="text-[11px] text-gray-500 truncate">
+                        {d.Master} master entregados · lo completó <b className="font-mono text-gray-700">{d.Folio}</b>
+                        {" · "}falta pasarlo a Terminado
+                      </p>
+                    </Tarjeta>
+                  ))}
+                </ul>
+              </section>
+            )}
             <section className="px-3 py-3">
               <TituloSeccion cuenta={entregas.filter(alerta).length}>Entregas</TituloSeccion>
               {entregas.length === 0 ? (
-                <p className="text-xs text-gray-400 py-1">Ningún pedido en proceso tiene fecha de entrega.</p>
+                <p className="text-xs text-gray-400 py-1">Ningún pedido pendiente tiene fecha de entrega.</p>
               ) : (
                 <ul className="space-y-2">
                   {entregas.map(e => {

@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.ts";
 import { requireAuth, requirePerm, requireAnyPerm, requireAdmin, AuthRequest } from "../middleware/auth.ts";
 import { objetivoDeLinea } from "../lib/masters.ts";
+import { fisicoPorLinea } from "../lib/avancePedido.ts";
 
 const router = Router();
 
@@ -625,6 +626,9 @@ router.post("/granel", requireAuth, requirePerm("etiquetado", "crear"), async (r
 //
 // Las líneas ANULADAS no salen (5 nov 2026, a pedido del usuario): el cliente ya no las pide, y lo
 // que tengan en bodega inflaría los kg y el % de avance del pedido.
+//
+// Desde el 27 nov 2026 también suma lo CARGADO al cliente, y desde el 29 dic 2026 lo cargado cuenta
+// para el pedido de la remisión y no para el de la etiqueta (VL-0192): ver lib/avancePedido.ts.
 router.get("/cuadre", requireAuth, requireAnyPerm([["pedidos", "ver"], ["etiquetado", "ver"], ["remisiones", "ver"]]), async (req: Request, res: Response) => {
   try {
     const pedido = req.query.pedido as string | undefined;
@@ -634,41 +638,25 @@ router.get("/cuadre", requireAuth, requireAnyPerm([["pedidos", "ver"], ["etiquet
     if (!gen.length) { res.status(404).json({ error: "Pedido no encontrado" }); return; }
     const esGeneral = Number(gen[0].EsGeneral) === 1;
 
-    // El derivado se acota a los DetalleId del pedido en vez de agregar Masters entera: crece con
-    // toda la planta, y sin ese IN la consulta se degrada a medida que avanza la temporada (ver
-    // project_rendimiento_consultas_destajo).
-    const filas: any[] = await prisma.$queryRaw`
+    const lineas: any[] = await prisma.$queryRaw`
       SELECT dp.DetalleId, dp.Proceso, dp.Clase, dp.Talla, dp.Presentacion, dp.EsGranel, dp.KgPedido,
-             dp.CantidadCajas, pr.CajasXMaster,
-             COALESCE(f.enBodega, 0) AS EnBodegaMaster,
-             COALESCE(f.enBodega, 0) * pr.PesoKG * pr.CajasXMaster AS EnBodegaKg,
-             COALESCE(f.cargado, 0) AS CargadoMaster,
-             COALESCE(f.cargado, 0) * pr.PesoKG * pr.CajasXMaster AS CargadoKg
+             dp.CantidadCajas, pr.CajasXMaster, pr.PesoKG
       FROM DetallePedido dp
       JOIN Presentacion pr ON pr.Codigo = dp.Presentacion
-      LEFT JOIN (
-        -- Cargado = escaneado en una remisión vigente (borrador o confirmada) de una serie que va a
-        -- Cliente. Desde el 27 nov 2026 cuenta para el avance: el master sale de bodega al escanearse
-        -- en la remisión, y con dos equipos (uno metiendo producción, otro cargando el contenedor) el
-        -- avance bajaba mientras se cargaba (025-2026: 31/35 y 36/40 completos se veían en ~2 %).
-        -- Los traslados internos (Destino 'Area') siguen sin contar, como se decidió el 28 oct.
-        -- Hay a lo sumo una remisión vigente por master (UNIQUE (MasterId, Vigente)): no duplica.
-        SELECT oe.DetalleId,
-               SUM(CASE WHEN m.Estatus = 'EnBodega' THEN 1 ELSE 0 END) AS enBodega,
-               SUM(CASE WHEN m.Estatus = 'Salido' AND sv.Destino = 'Cliente' THEN 1 ELSE 0 END) AS cargado
-        FROM Masters m
-        JOIN EtiquetaImpresa ei ON ei.EtiquetaId = m.EtiquetaId
-        JOIN OrdenEtiquetado oe ON oe.OrdenId = ei.OrdenId
-        LEFT JOIN RemisionDetalle rdv ON rdv.MasterId = m.MasterId AND rdv.Vigente = 1
-        LEFT JOIN Remisiones rv ON rv.RemisionId = rdv.RemisionId AND rv.Estatus IN ('Borrador', 'Confirmada')
-        LEFT JOIN SerieRemision sv ON sv.Tipo = rv.Tipo
-        WHERE oe.DetalleId IN (SELECT DetalleId FROM DetallePedido WHERE CodigoPedido = ${pedido} AND Anulada = 0)
-        GROUP BY oe.DetalleId
-      ) f ON f.DetalleId = dp.DetalleId
       WHERE dp.CodigoPedido = ${pedido} AND dp.Anulada = 0
       ORDER BY dp.Proceso ASC, dp.Talla ASC, dp.EsGranel ASC, dp.Presentacion ASC
       LIMIT 2000
     `;
+    // En bodega por etiqueta; cargado (remisión vigente a Cliente, desde el 27 nov 2026) por el pedido
+    // de la remisión desde el 29 dic 2026. Ver lib/avancePedido.ts.
+    const fisico = await fisicoPorLinea(prisma, [pedido]);
+    const filas = lineas.map(l => {
+      const f = fisico.get(Number(l.DetalleId)) ?? { enBodega: 0, cargado: 0, despachado: 0, ultimoDespacho: null };
+      const kgMaster = Number(l.PesoKG) * Number(l.CajasXMaster);
+      return { ...l, EnBodegaMaster: f.enBodega, EnBodegaKg: f.enBodega * kgMaster,
+                     CargadoMaster: f.cargado, CargadoKg: f.cargado * kgMaster,
+                     DespachadoMaster: f.despachado, UltimoDespacho: f.ultimoDespacho };
+    });
 
     const r3 = (v: any) => Math.round(Number(v || 0) * 1000) / 1000;
     res.json(filas.map(r => {
@@ -699,6 +687,9 @@ router.get("/cuadre", requireAuth, requireAnyPerm([["pedidos", "ver"], ["etiquet
         EnBodegaMaster: enBodegaMaster,
         CargadoMaster: cargadoMaster,
         FaltanMaster: objetivoMaster === null ? null : Math.max(0, objetivoMaster - enBodegaMaster - cargadoMaster),
+        // Lo cargado cuya remisión ya está confirmada (entregado), y la remisión confirmada más reciente.
+        DespachadoMaster: Number(r.DespachadoMaster),
+        UltimoDespacho: r.UltimoDespacho,
       };
     }));
   } catch (err: any) {

@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import prisma from "../lib/prisma.ts";
 import { requireAuth, requirePerm, requireAnyPerm, AuthRequest } from "../middleware/auth.ts";
 import { nowGT, hoyGT } from "../lib/dateGT.ts";
+import { fisicoPorLinea, estadoDespacho, EstadoDespacho, FisicoLinea } from "../lib/avancePedido.ts";
 
 const router = Router();
 
@@ -28,7 +29,17 @@ router.get("/", requireAuth, requireAnyPerm([["pedidos", "ver"], ["etiquetado", 
       LEFT JOIN Subcliente s ON p.CodigoCliente = s.CodigoCliente AND p.CodigoSubcliente = s.CodigoSubcliente
       ${where} ORDER BY p.CodigoPedido DESC LIMIT 500
     `, ...params);
-    res.json(rows.map(r => ({ ...r, CodigoCliente: Number(r.CodigoCliente), EsGeneral: Number(r.EsGeneral) === 1 })));
+    // ?conDespacho=1 (lista de Pedidos): marca los pedidos en proceso que ya están despachados completos.
+    // Solo ahí: los selectores de las remisiones y de Etiquetado no lo necesitan.
+    let despacho = new Map<string, EstadoDespacho>();
+    if (req.query.conDespacho === "1") {
+      despacho = await estadoDespacho(prisma, rows.filter(r => r.Estatus === "Proceso" && Number(r.EsGeneral) !== 1).map(r => r.CodigoPedido));
+    }
+    res.json(rows.map(r => {
+      const d = despacho.get(r.CodigoPedido);
+      return { ...r, CodigoCliente: Number(r.CodigoCliente), EsGeneral: Number(r.EsGeneral) === 1,
+               ...(d?.Completo ? { DespachadoCompleto: d.Despacho } : {}) };
+    }));
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -119,6 +130,9 @@ router.put("/:codigo", requireAuth, requirePerm("pedidos", "editar"), async (req
 //     el que debería llevar. El avance es el de la pestaña Avance (GET /detalle-pedido/cuadre): kg en
 //     bodega + kg cargado al cliente, contra kg pedidos, sin líneas anuladas. El esperado es lineal entre
 //     el inicio del pedido (FechaInicio, o el día que se creó) y la entrega.
+//   · Despachados (29 dic 2026): pedidos con cada línea al 100 % en remisiones CONFIRMADAS, SOLO el día
+//     de la confirmación que los completó y mientras sigan en Proceso. Con 7 días se juntaban muchos y
+//     se confundían con el pedido nuevo del mismo cliente abierto ese día (usuario, 29 dic 2026).
 const DIAS_NUEVO = 7;
 const TOLERANCIA_ATRASO = 5; // puntos de % de margen antes de marcarlo atrasado
 
@@ -127,7 +141,9 @@ const diasEntre = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:0
 router.get("/notificaciones", requireAuth, async (_req: Request, res: Response) => {
   try {
     const hoy = hoyGT();
-    const nuevos: any[] = await prisma.$queryRawUnsafe(`
+    // En paralelo: la app y la base están en servidores distintos y cada ida y vuelta cuesta ~130 ms.
+    const [nuevos, conEntrega, tocados]: any[][] = await Promise.all([
+      prisma.$queryRawUnsafe(`
       SELECT p.CodigoPedido, p.Descripcion, c.RazonSocial AS Cliente, s.RazonSocial AS Subcliente,
              DATE_FORMAT(p.CreadoEn, '%Y-%m-%d %H:%i') AS CreadoEn, p.CreadoPor,
              DATE_FORMAT(p.FechaEntrega, '%Y-%m-%d') AS FechaEntrega
@@ -135,47 +151,82 @@ router.get("/notificaciones", requireAuth, async (_req: Request, res: Response) 
         JOIN Clientes c ON c.Codigo = p.CodigoCliente
         LEFT JOIN Subcliente s ON s.CodigoCliente = p.CodigoCliente AND s.CodigoSubcliente = p.CodigoSubcliente
        WHERE p.CreadoEn >= DATE_SUB(?, INTERVAL ? DAY)
-       ORDER BY p.CreadoEn DESC`, hoy, DIAS_NUEVO);
+       ORDER BY p.CreadoEn DESC`, hoy, DIAS_NUEVO),
 
-    const conEntrega: any[] = await prisma.$queryRawUnsafe(`
+      prisma.$queryRawUnsafe(`
       SELECT p.CodigoPedido, p.Descripcion, c.RazonSocial AS Cliente,
              DATE_FORMAT(p.FechaEntrega, '%Y-%m-%d') AS FechaEntrega,
              DATE_FORMAT(COALESCE(p.FechaInicio, p.CreadoEn), '%Y-%m-%d') AS Inicio
         FROM Pedidos p JOIN Clientes c ON c.Codigo = p.CodigoCliente
        WHERE p.Estatus = 'Proceso' AND p.EsGeneral = 0 AND p.FechaEntrega IS NOT NULL
-       ORDER BY p.FechaEntrega`);
+       ORDER BY p.FechaEntrega`),
 
-    // Avance de esos pedidos en una sola consulta (misma cuenta que /detalle-pedido/cuadre).
-    const avance = new Map<string, { objetivo: number; hecho: number }>();
-    if (conEntrega.length) {
-      const codigos = conEntrega.map(p => p.CodigoPedido);
-      const ph = codigos.map(() => "?").join(",");
-      const filas: any[] = await prisma.$queryRawUnsafe(`
-        SELECT dp.CodigoPedido,
-               SUM(CASE WHEN dp.EsGranel = 1 THEN 0 ELSE dp.KgPedido END) AS ObjetivoKg,
-               SUM((COALESCE(f.enBodega, 0) + COALESCE(f.cargado, 0)) * pr.PesoKG * pr.CajasXMaster) AS HechoKg
+      // Despachados (29 dic 2026): pedidos exactos con TODAS sus líneas al 100 % en remisiones
+      // confirmadas, cuya última confirmación cayó HOY. Candidatos: los
+      // pedidos con entrega y los pedidos exactos que tocan las remisiones confirmadas hoy (el
+      // de la remisión y el de las etiquetas que llevó: una exportación mixta va contra un pedido
+      // general). El pedido sigue en Proceso: lo pasa a Terminado una persona.
+      // STRAIGHT_JOIN: sin él MariaDB arranca por DetallePedido entera (670 ms contra ~30 ms).
+      prisma.$queryRawUnsafe(`
+      SELECT r.CodigoPedido AS Codigo FROM Remisiones r
+        JOIN Pedidos p ON p.CodigoPedido = r.CodigoPedido AND p.EsGeneral = 0
+       WHERE r.Estatus = 'Confirmada' AND r.ConfirmadaEn >= ?
+      UNION
+      SELECT STRAIGHT_JOIN dp.CodigoPedido FROM Remisiones r
+        JOIN RemisionDetalle rd ON rd.RemisionId = r.RemisionId AND rd.Vigente = 1
+        JOIN Masters m ON m.MasterId = rd.MasterId
+        JOIN EtiquetaImpresa ei ON ei.EtiquetaId = m.EtiquetaId
+        JOIN OrdenEtiquetado oe ON oe.OrdenId = ei.OrdenId
+        JOIN DetallePedido dp ON dp.DetalleId = oe.DetalleId
+        JOIN Pedidos p ON p.CodigoPedido = dp.CodigoPedido AND p.EsGeneral = 0
+       WHERE r.Estatus = 'Confirmada' AND r.ConfirmadaEn >= ?`, hoy, hoy),
+    ]);
+    const candidatos = [...new Set([...conEntrega.map(p => p.CodigoPedido), ...tocados.map(t => String(t.Codigo))])];
+    const codigosEntrega = conEntrega.map(p => p.CodigoPedido);
+
+    // Una sola cuenta física para todo: el avance de las entregas y el despacho de los candidatos.
+    const [fisico, lineas]: [Map<number, FisicoLinea>, any[]] = await Promise.all([
+      fisicoPorLinea(prisma, candidatos),
+      codigosEntrega.length ? prisma.$queryRawUnsafe(`
+        SELECT dp.DetalleId, dp.CodigoPedido, dp.EsGranel, dp.KgPedido, pr.PesoKG, pr.CajasXMaster
           FROM DetallePedido dp
           JOIN Presentacion pr ON pr.Codigo = dp.Presentacion
-          LEFT JOIN (
-            SELECT oe.DetalleId,
-                   SUM(CASE WHEN m.Estatus = 'EnBodega' THEN 1 ELSE 0 END) AS enBodega,
-                   SUM(CASE WHEN m.Estatus = 'Salido' AND sv.Destino = 'Cliente' THEN 1 ELSE 0 END) AS cargado
-              FROM Masters m
-              JOIN EtiquetaImpresa ei ON ei.EtiquetaId = m.EtiquetaId
-              JOIN OrdenEtiquetado oe ON oe.OrdenId = ei.OrdenId
-              LEFT JOIN RemisionDetalle rdv ON rdv.MasterId = m.MasterId AND rdv.Vigente = 1
-              LEFT JOIN Remisiones rv ON rv.RemisionId = rdv.RemisionId AND rv.Estatus IN ('Borrador', 'Confirmada')
-              LEFT JOIN SerieRemision sv ON sv.Tipo = rv.Tipo
-             WHERE oe.DetalleId IN (SELECT DetalleId FROM DetallePedido WHERE CodigoPedido IN (${ph}) AND Anulada = 0)
-             GROUP BY oe.DetalleId
-          ) f ON f.DetalleId = dp.DetalleId
-         WHERE dp.CodigoPedido IN (${ph}) AND dp.Anulada = 0
-         GROUP BY dp.CodigoPedido`, ...codigos, ...codigos);
-      for (const f of filas) avance.set(f.CodigoPedido, { objetivo: Number(f.ObjetivoKg || 0), hecho: Number(f.HechoKg || 0) });
+         WHERE dp.CodigoPedido IN (${codigosEntrega.map(() => "?").join(",")}) AND dp.Anulada = 0`, ...codigosEntrega)
+        : Promise.resolve([]),
+    ]);
+    const despacho = await estadoDespacho(prisma, candidatos, fisico);
+
+    // Avance de los pedidos con entrega (misma cuenta que /detalle-pedido/cuadre: lib/avancePedido.ts).
+    const avance = new Map<string, { objetivo: number; hecho: number }>();
+    {
+      for (const l of lineas) {
+        const a = avance.get(l.CodigoPedido) ?? { objetivo: 0, hecho: 0 };
+        const f = fisico.get(Number(l.DetalleId)) ?? { enBodega: 0, cargado: 0, despachado: 0, ultimoDespacho: null };
+        if (Number(l.EsGranel) !== 1) a.objetivo += Number(l.KgPedido || 0);
+        a.hecho += (f.enBodega + f.cargado) * Number(l.PesoKG) * Number(l.CajasXMaster);
+        avance.set(l.CodigoPedido, a);
+      }
+    }
+
+    const recientes = [...despacho.entries()]
+      .filter(([, d]) => d.Completo && d.Despacho && d.Despacho.ConfirmadaEn.slice(0, 10) === hoy);
+    let despachados: any[] = [];
+    if (recientes.length) {
+      // Si ya lo pasaron a Terminado, deja de salir aunque sea el mismo día.
+      const info: any[] = await prisma.$queryRawUnsafe(`
+        SELECT p.CodigoPedido, p.Descripcion, p.Estatus, c.RazonSocial AS Cliente, DATE_FORMAT(p.FechaEntrega, '%Y-%m-%d') AS FechaEntrega
+          FROM Pedidos p JOIN Clientes c ON c.Codigo = p.CodigoCliente
+         WHERE p.CodigoPedido IN (${recientes.map(() => "?").join(",")}) AND p.Estatus = 'Proceso'`, ...recientes.map(([c]) => c));
+      const porCodigo = new Map(info.map(i => [i.CodigoPedido, i]));
+      despachados = recientes.filter(([cod]) => porCodigo.has(cod)).map(([cod, d]) => ({
+        ...porCodigo.get(cod), CodigoPedido: cod,
+        Folio: d.Despacho!.Folio, ConfirmadaEn: d.Despacho!.ConfirmadaEn, Master: d.ObjetivoMaster,
+      })).sort((a, b) => b.ConfirmadaEn.localeCompare(a.ConfirmadaEn));
     }
 
     const r1 = (n: number) => Math.round(n * 10) / 10;
-    const entregas = conEntrega.map(p => {
+    // Un pedido ya despachado completo deja de ser una entrega pendiente.
+    const entregas = conEntrega.filter(p => !despacho.get(p.CodigoPedido)?.Completo).map(p => {
       const a = avance.get(p.CodigoPedido) ?? { objetivo: 0, hecho: 0 };
       const pct = a.objetivo > 0 ? r1(a.hecho / a.objetivo * 100) : null;
       const faltan = diasEntre(hoy, p.FechaEntrega);
@@ -191,7 +242,7 @@ router.get("/notificaciones", requireAuth, async (_req: Request, res: Response) 
         DiasFaltan: faltan, AvancePct: pct, EsperadoPct: esperado, ObjetivoKg: r1(a.objetivo), HechoKg: r1(a.hecho), Estado: estado };
     });
 
-    res.json({ Hoy: hoy, DiasNuevo: DIAS_NUEVO, Nuevos: nuevos, Entregas: entregas });
+    res.json({ Hoy: hoy, DiasNuevo: DIAS_NUEVO, Nuevos: nuevos, Entregas: entregas, Despachados: despachados });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

@@ -554,7 +554,8 @@ export default function PedidosPage() {
   const fetchPedidos = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/pedidos", { headers: authHeader() });
+      // conDespacho: marca los pedidos en proceso que ya se entregaron completos (29 dic 2026).
+      const res = await fetch("/api/pedidos?conDespacho=1", { headers: authHeader() });
       const data = await res.json();
       if (Array.isArray(data)) {
         setPedidos(data);
@@ -740,6 +741,13 @@ export default function PedidosPage() {
   // pedidos generales no tienen objetivo.
   const totalObjetivoMaster = avance.reduce((s, a) => s + (a.ObjetivoMaster || 0), 0);
   const pctPedido = pctAvance(totalAvanceKg, totalPedidoKg);
+  // Entregado = cargado en remisiones CONFIRMADAS. Despachado completo = cada línea de la proforma al
+  // 100 % (lo que sobra en una no tapa a otra). El pedido sigue en Proceso (usuario, 29 dic 2026).
+  const lineasConMeta = avance.filter(a => a.ObjetivoMaster != null && a.ObjetivoMaster > 0);
+  const totalDespachadoMaster = lineasConMeta.reduce((s, a) => s + Math.min(a.DespachadoMaster || 0, a.ObjetivoMaster), 0);
+  const despachadoCompleto = lineasConMeta.length > 0 && lineasConMeta.every(a => (a.DespachadoMaster || 0) >= a.ObjetivoMaster);
+  const ultimoDespacho = avance.reduce((u, a) => (a.UltimoDespacho && (!u || a.UltimoDespacho.ConfirmadaEn > u.ConfirmadaEn) ? a.UltimoDespacho : u), null);
+  const fmtFechaHora = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)} ${s.slice(11, 16)}` : "");
 
   const q = busqueda.toLowerCase();
   const pedidosFiltrados = pedidos.filter(p =>
@@ -805,6 +813,12 @@ export default function PedidosPage() {
                       <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${ESTATUS_BADGE[p.Estatus] || "bg-gray-100 text-gray-600"}`}>
                         {p.Estatus}
                       </span>
+                      {/* Cada línea al 100 % en remisiones confirmadas; sigue en Proceso hasta que lo terminen a mano. */}
+                      {p.DespachadoCompleto && (
+                        <span className="block mt-1 mx-auto w-fit px-2 py-0.5 rounded-full text-[10px] font-semibold bg-green-600 text-white">
+                          Despachado
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-center whitespace-nowrap" onClick={e => e.stopPropagation()}>
                       {puedeEditar && (
@@ -902,6 +916,22 @@ export default function PedidosPage() {
                     <div className={`mt-2 h-3 rounded-full overflow-hidden ${aviso ? "bg-white" : "bg-gray-200"}`}>
                       <div className="h-full bg-green-600" style={{ width: `${Math.min(100, pctPedido)}%` }} />
                     </div>
+                    {despachadoCompleto ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-green-700 text-white px-3 py-2">
+                        <span className="text-sm font-bold">✓ Despachado completo</span>
+                        <span className="text-sm">{fmtEntero(totalDespachadoMaster)} master entregados</span>
+                        {ultimoDespacho && (
+                          <span className="text-xs text-green-100 ml-auto">
+                            lo completó <b className="font-mono text-white">{ultimoDespacho.Folio}</b> el {fmtFechaHora(ultimoDespacho.ConfirmadaEn)}
+                          </span>
+                        )}
+                      </div>
+                    ) : totalDespachadoMaster > 0 && (
+                      <p className={`mt-2 text-sm ${aviso ? "text-green-800" : "text-gray-600"}`}>
+                        Entregado (remisiones confirmadas): <b className="tabular-nums">{fmtEntero(totalDespachadoMaster)}</b> de {fmtEntero(totalObjetivoMaster)} master
+                        {ultimoDespacho && <> · última {ultimoDespacho.Folio}, {fmtFechaHora(ultimoDespacho.ConfirmadaEn)}</>}
+                      </p>
+                    )}
                   </div>
                 );
               })()}
