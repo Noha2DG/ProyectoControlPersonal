@@ -168,15 +168,16 @@ export default function CampanaNotificaciones({ usuario, onIrPedidos }) {
                     return (
                       <Tarjeta key={e.CodigoPedido} borde={est.borde} onClick={abrirPedido ? () => abrirPedido(e.CodigoPedido) : undefined}>
                         <div className="flex items-center gap-2">
-                          <span className="min-w-0 truncate text-sm font-bold text-gray-800" title={e.Cliente}>{e.Cliente}</span>
+                          {/* Título = descripción del pedido; el cliente va abajo junto al código (usuario, 30 dic 2026). */}
+                          <span className="min-w-0 truncate text-sm font-bold text-gray-800">{e.Descripcion || e.Cliente}</span>
                           <span className={`shrink-0 text-[10px] font-semibold rounded-full px-2 py-0.5 ${est.cls}`}>{est.txt}</span>
                           {/* Atrasado o vencido: los días en rojo fuerte, que se note (usuario, 23 dic 2026). */}
                           <span className={`ml-auto shrink-0 text-xs ${alerta(e) ? "bg-red-600 text-white font-bold rounded-full px-2 py-0.5 shadow-sm" : "text-gray-600"}`}>
                             {enDias(e.DiasFaltan)}
                           </span>
                         </div>
-                        <p className="text-xs text-gray-600 truncate" title={`${e.CodigoPedido} — ${e.Descripcion}`}>
-                          <span className="font-mono font-semibold text-gray-700">{e.CodigoPedido}</span> · {e.Descripcion}
+                        <p className="text-xs text-gray-600 truncate">
+                          <span className="font-mono font-semibold text-gray-700">{e.CodigoPedido}</span> · {e.Cliente}
                         </p>
                         <div className="mt-1 h-1.5 rounded-full bg-gray-200 overflow-hidden relative">
                           <div className={`h-full ${est.barra}`} style={{ width: `${Math.min(100, e.AvancePct ?? 0)}%` }} />
@@ -206,12 +207,12 @@ export default function CampanaNotificaciones({ usuario, onIrPedidos }) {
                   {nuevos.map(n => (
                     <Tarjeta key={n.CodigoPedido} borde="border-l-emerald-500" onClick={abrirPedido ? () => abrirPedido(n.CodigoPedido) : undefined}>
                       <div className="flex items-center gap-2">
-                        <span className="min-w-0 truncate text-sm font-bold text-gray-800" title={n.Cliente}>{n.Cliente}</span>
+                        <span className="min-w-0 truncate text-sm font-bold text-gray-800">{n.Descripcion || n.Cliente}</span>
                         <span className="shrink-0 text-[10px] font-semibold rounded-full px-2 py-0.5 bg-emerald-100 text-emerald-700">Nuevo</span>
                         <span className="ml-auto shrink-0 text-[11px] text-gray-500">{fmtDia(n.CreadoEn)} {String(n.CreadoEn ?? "").slice(11, 16)}</span>
                       </div>
-                      <p className="text-xs text-gray-600 truncate" title={`${n.CodigoPedido} — ${n.Descripcion}`}>
-                        <span className="font-mono font-semibold text-gray-700">{n.CodigoPedido}</span> · {n.Descripcion}
+                      <p className="text-xs text-gray-600 truncate">
+                        <span className="font-mono font-semibold text-gray-700">{n.CodigoPedido}</span> · {n.Cliente}
                       </p>
                       <p className="text-[11px] text-gray-500 truncate">
                         {[n.Subcliente, n.CreadoPor && `creado por ${n.CreadoPor}`, n.FechaEntrega && `entrega ${fmtDia(n.FechaEntrega)}`]
